@@ -13,8 +13,9 @@ type answerResult struct {
 }
 
 type buzzAccepted struct {
-	Name string `json:"name"`
-	Team string `json:"team"`
+	Name       string   `json:"name"`
+	Team       string   `json:"team"`
+	Candidates []string `json:"candidates"`
 }
 
 func TestBuzzPicksOneWinner(t *testing.T) {
@@ -32,6 +33,9 @@ func TestBuzzPicksOneWinner(t *testing.T) {
 	for _, c := range []*testClient{alice, bob} {
 		var acc buzzAccepted
 		expect(t, c, "buzz-accepted", &acc)
+		if len(acc.Candidates) != 2 {
+			t.Fatalf("candidates = %v, want alice and bob for the TV draw", acc.Candidates)
+		}
 		if winner == "" {
 			winner = acc.Name
 		} else if acc.Name != winner {
@@ -135,11 +139,29 @@ func withAnswerTime(seconds float64) obj {
 	return m
 }
 
+// A gamemaster settles every answer: the answer time is only shown. In auto control it ends the answer.
 func TestAnswerTimeout(t *testing.T) {
 	r := newRoom(t, withAnswerTime(0.02))
 	alice := newPlayer(t, r, "alice")
 	ctrl, _ := startGame(t, r, alice)
+	send(r, alice, "buzz", nil)
+	expect(t, ctrl, "buzz-accepted", nil)
+	time.Sleep(60 * time.Millisecond)
+	expectNo(t, r, ctrl, "answer-result")
 
+	r = newRoom(t, deviceManifest(2, obj{"via": "device", "answerTime": 0.05}))
+	alice = newPlayer(t, r, "alice")
+	ctrl, host := startGameWith(t, r, obj{"pack": "basic", "control": "auto"}, alice)
+	// Answered in time: the timer fires stale.
+	send(r, alice, "buzz", nil)
+	expect(t, ctrl, "buzz-accepted", nil)
+	send(r, alice, "answer", obj{"value": "Take On Me"})
+	expect(t, ctrl, "track-end", nil)
+	time.Sleep(100 * time.Millisecond)
+	expectNo(t, r, ctrl, "answer-result")
+
+	send(r, ctrl, "skip", nil)
+	playTrack(t, r, ctrl, host)
 	send(r, alice, "buzz", nil)
 	var res answerResult
 	expect(t, ctrl, "answer-result", &res)

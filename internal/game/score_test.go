@@ -100,7 +100,7 @@ func TestTeamScoring(t *testing.T) {
 	send(r, carol, "buzz", nil)
 	var acc buzzAccepted
 	expect(t, ctrl, "buzz-accepted", &acc)
-	if acc != (buzzAccepted{"carol", "bleu"}) {
+	if acc.Name != "carol" || acc.Team != "bleu" {
 		t.Fatalf("winner = %+v, want carol of bleu", acc)
 	}
 

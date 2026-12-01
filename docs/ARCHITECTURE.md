@@ -9,7 +9,7 @@ Décisions techniques prises. Les specs fonctionnelles sont dans `SPECS.md`, le 
 - Chaque salon est géré par **une seule goroutine** propriétaire de son état. Les messages WebSocket entrants et les ticks de chrono (`time.AfterFunc`) lui parviennent par un canal. L'ordre des événements est ainsi garanti, sans mutex.
 - Le chrono tourne dans le serveur. La page `/host` affiche le temps reçu du serveur. Un rechargement de page n'interrompt pas la partie.
 - Le chrono d'une piste démarre à réception de `media-started` envoyé par `/host`.
-- **Égalité au buzz** : les buzz reçus dans une fenêtre de 30 ms (valeur par défaut, réglable dans les règles) sont considérés comme simultanés. Le serveur en tire un au hasard.
+- **Égalité au buzz** : les buzz reçus dans une fenêtre de 150 ms, qui couvre l'écart de latence Wi-Fi entre téléphones, sont considérés comme simultanés. Le serveur en tire un au hasard et l'écran de jeu fait tourner une roulette entre eux avant d'afficher le gagnant. L'horodatage du téléphone n'est pas utilisé : les horloges ne sont pas synchronisées et un joueur pourrait le falsifier.
 - Pas de compensation de latence par appareil : gain faible en réseau local, complexité élevée.
 
 ## 2. Validation des réponses

@@ -9,7 +9,8 @@ import (
 	"github.com/gwenaf/linos/internal/pack"
 )
 
-const buzzWindow = 30 * time.Millisecond
+// buzzWindow covers the Wi-Fi jitter between phones: buzzes inside it tie, and the TV draws the winner among them.
+const buzzWindow = 150 * time.Millisecond
 
 func (r *Room) buzz(c *Client, at time.Time) {
 	p := c.player
@@ -46,6 +47,10 @@ func (r *Room) closeBuzzWindow() {
 	}
 	winner := r.candidates[mrand.IntN(len(r.candidates))]
 	slog.Info("buzz accepted", "player", winner.name, "candidates", len(r.candidates))
+	tied := []string{}
+	for _, p := range r.candidates {
+		tied = append(tied, p.name)
+	}
 	r.candidates = nil
 	r.buzzOpen = false
 	r.holder = winner
@@ -63,7 +68,9 @@ func (r *Room) closeBuzzWindow() {
 		r.stopClock()
 	}
 
-	r.broadcast(NewMessage("buzz-accepted", r.holderPayload()))
+	accepted := r.holderPayload()
+	accepted["candidates"] = tied
+	r.broadcast(NewMessage("buzz-accepted", accepted))
 	blocked := NewMessage("buzz-blocked", nil)
 	for _, p := range r.players {
 		if p != winner {
@@ -73,7 +80,12 @@ func (r *Room) closeBuzzWindow() {
 	r.armAnswerTimer()
 }
 
+// armAnswerTimer ends the holder's answer once the time is up, only in auto control:
+// a gamemaster keeps the hand on the flow and settles the answer with validate.
 func (r *Room) armAnswerTimer() {
+	if r.loaded.Load().control != "auto" {
+		return
+	}
 	turn := r.turn
 	time.AfterFunc(r.rules.answerTime, func() { r.events <- event{kind: evAnswerTimeout, turn: turn} })
 }

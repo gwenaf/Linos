@@ -99,7 +99,7 @@ func TestWrongLockout(t *testing.T) {
 
 func TestPauseOnBuzzOff(t *testing.T) {
 	m := withAnswerRules(obj{"pauseOnBuzz": false, "rebound": "all", "attempts": 3}, nil)
-	m["rules"].(obj)["duration"] = 0.3
+	m["rules"].(obj)["duration"] = 0.5 // two buzz windows run on the clock
 	r := newRoom(t, m)
 	alice := newPlayer(t, r, "alice")
 	ctrl, _ := startGame(t, r, alice)

@@ -18,7 +18,9 @@ import (
 type loadedPack struct {
 	name    string
 	control string // master or auto
-	pack    *pack.Pack
+	// pauseOnLeave pauses the game when a player stays away; otherwise the game goes on and they rejoin later.
+	pauseOnLeave bool
+	pack         *pack.Pack
 	// media lists the files the manifest references; only those are served.
 	media map[string]bool
 }
@@ -64,8 +66,9 @@ func (r *Room) listPacks(c *Client) {
 
 func (r *Room) configure(c *Client, m Message) {
 	var d struct {
-		Pack    string `json:"pack"`
-		Control string `json:"control"`
+		Pack         string `json:"pack"`
+		Control      string `json:"control"`
+		PauseOnLeave bool   `json:"pauseOnLeave"`
 	}
 	if !r.decode(c, m, &d) {
 		return
@@ -95,7 +98,7 @@ func (r *Room) configure(c *Client, m Message) {
 	for _, name := range p.Manifest.Files() {
 		media[name] = true
 	}
-	if old := r.loaded.Swap(&loadedPack{name: d.Pack, control: control, pack: p, media: media}); old != nil {
+	if old := r.loaded.Swap(&loadedPack{name: d.Pack, control: control, pauseOnLeave: d.PauseOnLeave, pack: p, media: media}); old != nil {
 		// ponytail: a media download still streaming from the old pack is cut; reconfiguring only happens in the lobby.
 		old.pack.Close()
 	}
@@ -110,12 +113,13 @@ func (r *Room) configuredPayload() map[string]any {
 		rounds = append(rounds, rd.Name)
 	}
 	return map[string]any{
-		"pack":    lp.name,
-		"control": lp.control,
-		"title":   lp.pack.Manifest.Title,
-		"author":  lp.pack.Manifest.Author,
-		"rounds":  rounds,
-		"tracks":  len(lp.pack.Manifest.Tracks),
+		"pack":         lp.name,
+		"control":      lp.control,
+		"pauseOnLeave": lp.pauseOnLeave,
+		"title":        lp.pack.Manifest.Title,
+		"author":       lp.pack.Manifest.Author,
+		"rounds":       rounds,
+		"tracks":       len(lp.pack.Manifest.Tracks),
 	}
 }
 

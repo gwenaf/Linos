@@ -1,4 +1,6 @@
 import { render } from 'preact'
+import '@fontsource-variable/jetbrains-mono'
+import '@fontsource-variable/martian-mono/wdth.css'
 import './style.css'
 
 // Reports JavaScript errors to the server journal (linos.log): phones and the TV have no visible console.

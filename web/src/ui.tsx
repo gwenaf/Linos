@@ -1,6 +1,21 @@
 import type { RefObject } from 'preact'
-import { useEffect, useRef } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import type { Data } from './ws'
+
+// Teams are told apart by a shape next to their name, never by colour alone.
+const GLYPHS = ['', 'g-ci', 'g-tr', 'g-di', 'g-st', 'g-pl', 'g-hx', 'g-ri']
+let teamOrder: string[] = []
+/** setTeams records the lobby's team order, so every screen gives a team the same shape. */
+export const setTeams = (teams: string[]) => (teamOrder = teams)
+
+/** Glyph is a team's shape; nothing for a player without a team. */
+export function Glyph({ team }: { team?: string | null }) {
+  if (!team) return null
+  let i = teamOrder.indexOf(team)
+  // A team missing from the lobby (left since): a stable shape from its name.
+  if (i < 0) i = [...team].reduce((h, c) => h + c.charCodeAt(0), 0)
+  return <span class={`g ${GLYPHS[i % GLYPHS.length]}`} aria-hidden="true" />
+}
 
 export function Qr({ url, caption }: { url: string; caption: string }) {
   return (
@@ -204,5 +219,31 @@ export function Banner() {
     <pre class="ascii" aria-label="Linos">
       {BANNER}
     </pre>
+  )
+}
+
+// TimeBar shrinks as time runs out, and turns to a warning for the last 5 seconds.
+export function TimeBar({ left, total }: { left: number; total: number }) {
+  const share = total > 0 ? Math.min(1, Math.max(0, left / total)) : 0
+  return (
+    <div class={left <= 5 ? 'timebar last' : 'timebar'}>
+      <span style={{ width: `${share * 100}%` }} />
+    </div>
+  )
+}
+
+// AnswerClock counts down the holder's answer time from since (performance.now() when the hand was taken).
+export function AnswerClock({ total, since }: { total: number; since: number }) {
+  const [, redraw] = useState(0)
+  useEffect(() => {
+    const id = setInterval(() => redraw((x) => x + 1), 250)
+    return () => clearInterval(id)
+  }, [])
+  const left = total - (performance.now() - since) / 1000
+  return (
+    <>
+      <strong class="countdown">{Math.max(0, Math.ceil(left))}</strong>
+      <TimeBar left={left} total={total} />
+    </>
   )
 }

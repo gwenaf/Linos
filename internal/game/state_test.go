@@ -120,7 +120,7 @@ func TestTechnicalPausePlayer(t *testing.T) {
 	expect(t, bob, "welcome", &w)
 	send(r, bob, "identify", map[string]string{"name": "bob"})
 	expect(t, bob, "lobby-update", nil)
-	ctrl, _ := startGame(t, r, alice, bob)
+	ctrl, _ := startGameWith(t, r, obj{"pack": "basic", "pauseOnLeave": true}, alice, bob)
 
 	var paused gamePaused
 	r.Disconnect(alice.Client)
@@ -158,7 +158,7 @@ func TestGrace(t *testing.T) {
 	r.grace = 150 * time.Millisecond
 	alice, token := newPlayerWithToken(t, r, "alice")
 	bob := newPlayer(t, r, "bob")
-	ctrl, _ := startGame(t, r, alice, bob)
+	ctrl, _ := startGameWith(t, r, obj{"pack": "basic", "pauseOnLeave": true}, alice, bob)
 
 	// A phone locking for a moment: back before the grace, nothing happens.
 	r.Disconnect(alice.Client)
@@ -175,5 +175,21 @@ func TestGrace(t *testing.T) {
 	expect(t, ctrl, "game-paused", &paused)
 	if fmt.Sprint(paused.MissingPlayers) != "[bob]" {
 		t.Fatalf("paused = %+v, want bob missing", paused)
+	}
+}
+
+// By default the game goes on without a player who leaves; they rejoin later. The TV leaving still pauses.
+func TestPlayerLeavingDoesNotPauseByDefault(t *testing.T) {
+	r := newRoom(t, nil)
+	alice := newPlayer(t, r, "alice")
+	bob := newPlayer(t, r, "bob")
+	ctrl, host := startGame(t, r, alice, bob)
+	r.Disconnect(bob.Client)
+	expectNo(t, r, ctrl, "game-paused")
+	r.Disconnect(host.Client)
+	var paused gamePaused
+	expect(t, ctrl, "game-paused", &paused)
+	if len(paused.MissingPlayers) != 0 {
+		t.Fatalf("paused = %+v, want only the TV missing", paused)
 	}
 }

@@ -155,7 +155,8 @@ func TestTrackTimerStopsDuringPause(t *testing.T) {
 
 func TestTrackTimerStopsWhileAnswering(t *testing.T) {
 	// Wide margins: under CPU load, the original timer must still fire with the clock running.
-	r := newRoom(t, withRules(basicManifest(1), obj{"duration": 0.4}))
+	// The buzz window plays 150 ms before alice holds the hand.
+	r := newRoom(t, withRules(basicManifest(1), obj{"duration": 0.6}))
 	alice := newPlayer(t, r, "alice")
 	bob := newPlayer(t, r, "bob")
 	ctrl, _ := startGame(t, r, alice, bob)

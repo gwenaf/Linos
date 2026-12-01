@@ -122,6 +122,9 @@ func (r *Room) armGrace() {
 
 func (r *Room) missing() (host bool, players []string) {
 	players = []string{}
+	if !r.loaded.Load().pauseOnLeave {
+		return !r.hostConnected(), players
+	}
 	for _, p := range r.players {
 		if p.name != "" && p.client == nil && !r.tolerated[p] && !p.late && (r.state == stateTechnicalPause || time.Since(p.leftAt) >= r.grace) {
 			players = append(players, p.name)

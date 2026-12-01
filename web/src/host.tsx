@@ -1,14 +1,15 @@
 import { computed, effect, signal } from '@preact/signals'
-import { useEffect, useRef } from 'preact/hooks'
+import { useEffect, useMemo, useRef } from 'preact/hooks'
 import { connect, type Data } from './ws'
-import { Answers, Banner, Qr, Results, Scores, Stage, effectsAt, finalEffects, outroVolume, whenLoaded, scoreKey, scoreTable, chooserName, unitName } from './ui'
+import { AnswerClock, Banner, Glyph, Qr, Stage, TimeBar, effectsAt, finalEffects, outroVolume, whenLoaded, scoreKey, scoreTable, setTeams, chooserName, unitName } from './ui'
 
 const conn = connect('host')
 
 const activated = signal(false)
 const joinUrl = signal('')
 const title = signal('')
-const lobby = signal<Data>({ players: [] })
+const roundNames = signal<string[]>([])
+const lobby = signal<Data>({ players: [], teams: [] })
 const round = signal<Data>(null)
 const track = signal<Data>(null)
 const live = signal(false)
@@ -16,15 +17,25 @@ const ended = signal<Data>(null)
 const holder = signal<Data>(null)
 const paused = signal(false)
 const scores = signal<Record<string, number>>({})
+// Scores when the round began: the ranking shows what each team won in it, and how it moved.
+let roundBefore: Record<string, number> = {}
 const results = signal<Data>(null)
 const elapsed = signal(0)
 // verdict is the last answer validated in buzz mode; holderSince starts the answer countdown.
 const verdict = signal<Data>(null)
 let holderSince = 0
-// tick redraws the answer countdown: the track clock stops while someone answers.
-const tick = signal(0)
-setInterval(() => holder.value && tick.value++, 250)
+// auto: no gamemaster, so the TV shows the answer countdown; a gamemaster sees it on their own page.
+const auto = signal(false)
+// drawing lists the players who buzzed together: the TV spins among them before naming the winner.
+const drawing = signal<string[] | null>(null)
+let drawTimer: ReturnType<typeof setTimeout> | undefined
 const answeredBy = signal<string[]>([])
+// Who found each guess of this track, and the wrong answers, for the track end.
+const foundBy = signal<Record<string, Data>>({})
+const misses = signal<Data[]>([])
+// Teams locked out after a wrong answer, until a track time.
+const lockedUntil = signal<Record<string, number>>({})
+const eliminated = signal<string[]>([])
 const pick = signal<Data>(null)
 const wagerRequest = signal<Data>(null)
 const roundEnd = signal<Data>(null)
@@ -54,10 +65,16 @@ effect(() => {
 })
 setInterval(() => (elapsed.value = clockNow()), 100)
 
-conn.on('lobby-update', (d) => (lobby.value = d))
+conn.on('lobby-update', (d) => {
+  setTeams(d.teams)
+  lobby.value = d
+})
 conn.on('state', (d) => {
+  setTeams(d.lobby.teams)
   lobby.value = d.lobby
   title.value = d.configured?.title ?? ''
+  roundNames.value = d.configured?.rounds ?? []
+  auto.value = d.configured?.control === 'auto'
   round.value = d.round ?? null
   scores.value = scoreTable(d.scores)
   paused.value = !!d.paused
@@ -73,6 +90,7 @@ conn.on('state', (d) => {
   pick.value = d.pick ?? null
   wagerRequest.value = d.wager ?? null
   tiebreak.value = d.tiebreak?.map(unitName) ?? null
+  eliminated.value = (d.eliminated ?? []).map(unitName)
 })
 conn.on('theme-pick-request', (d) => {
   pick.value = d
@@ -97,18 +115,27 @@ conn.on('wagered', (d) => {
 conn.on('joker-used', (d) => (banner.value = `${unitName(d)} joue son joker : points doublés !`))
 conn.on('round-end', (d) => (roundEnd.value = d))
 conn.on('eliminated', (d) => {
+  eliminated.value = [...eliminated.value, ...d.units.map(unitName)]
   if (d.units.length) banner.value = `Éliminé : ${d.units.map(unitName).join(', ')}`
 })
 conn.on('tiebreak', (d) => (tiebreak.value = d.units.map(unitName)))
 conn.on('head-start-over', () => (banner.value = 'À tous de jouer !'))
-conn.on('configured', (d) => (title.value = d.title))
+conn.on('configured', (d) => {
+  title.value = d.title
+  roundNames.value = d.rounds ?? []
+  auto.value = d.control === 'auto'
+})
 conn.on('game-start', (d) => {
   title.value = d.title
   scores.value = {}
   results.value = null
   round.value = null
+  eliminated.value = []
 })
-conn.on('round-start', (d) => (round.value = d))
+conn.on('round-start', (d) => {
+  round.value = d
+  roundBefore = { ...scores.value }
+})
 conn.on('track-start', (d) => {
   clockBase = 0
   clockSince = null
@@ -117,6 +144,9 @@ conn.on('track-start', (d) => {
   ended.value = null
   holder.value = null
   answeredBy.value = []
+  foundBy.value = {}
+  misses.value = []
+  lockedUntil.value = {}
   verdict.value = null
   pick.value = null
   wagerRequest.value = null
@@ -132,15 +162,25 @@ conn.on('buzz-accepted', (d) => {
   holder.value = d
   holderSince = performance.now()
   verdict.value = null
+  clearTimeout(drawTimer)
+  drawing.value = d.candidates?.length > 1 ? d.candidates : null
+  drawTimer = setTimeout(() => (drawing.value = null), 1500)
 })
 // The gamemaster's verdict (or the automatic one) stays on screen a few seconds.
 let verdictTimer: ReturnType<typeof setTimeout> | undefined
 conn.on('answer-result', (d) => {
   holder.value = null
+  drawing.value = null
   verdict.value = d
+  if (d.correct) {
+    const found = { ...foundBy.value }
+    ;(d.guesses?.length ? d.guesses : [d.guess]).forEach((g: string, i: number) => (found[g] = { ...d, points: i === 0 ? d.points : 0 }))
+    foundBy.value = found
+  } else misses.value = [...misses.value, d]
   clearTimeout(verdictTimer)
   verdictTimer = setTimeout(() => (verdict.value = null), 4000)
 })
+conn.on('lockout', (d) => (lockedUntil.value = { ...lockedUntil.value, [unitName(d)]: clockNow() + d.duration }))
 conn.on('track-end', (d) => {
   ended.value = d
   holder.value = null
@@ -166,65 +206,83 @@ export default function Host() {
   }
   return (
     <main class="host">
-      {paused.value && <div class="banner">Pause</div>}
-      {banner.value && <p class="holder">{banner.value}</p>}
-      {tiebreak.value && <p class="holder">Mort subite : {tiebreak.value.join(' contre ')}</p>}
-      {roundEnd.value && <Results data={roundEnd.value} />}
-      {pick.value ? (
-        <section>
-          <h1>{chooserName(pick.value)} choisit un thème</h1>
-          <ul class="players">
-            {pick.value.themes.map((th: Data) => (
-              <li key={th.id}>{th.name}</li>
-            ))}
-          </ul>
-        </section>
+      {paused.value && (
+        <div class="pause-screen">
+          <p class="d">Pause</p>
+          <p class="cap">Le maître du jeu reprend la partie</p>
+        </div>
+      )}
+      {banner.value && <p class="banner">{banner.value}</p>}
+      {tiebreak.value && <p class="banner">Mort subite : {tiebreak.value.join(' contre ')}</p>}
+      {roundEnd.value && !pick.value && !wagerRequest.value ? (
+        <Ranking data={roundEnd.value} />
+      ) : pick.value ? (
+        <ThemePick />
       ) : wagerRequest.value ? (
-        <section>
-          <h1>Les mises</h1>
-          <ul class="players">
-            {wagerRequest.value.limits.map((l: Data) => (
-              <li key={unitName(l)} class={l.placed ? 'ready' : ''}>
-                {unitName(l)}
-              </li>
-            ))}
-          </ul>
-        </section>
+        <Wagers />
       ) : track.value ? (
         <TrackView />
+      ) : results.value ? (
+        <Podium data={results.value} />
       ) : (
-        !roundEnd.value && <LobbyView />
+        <LobbyView />
       )}
-      <Scores scores={scores.value} />
     </main>
   )
 }
 
+// TvBar is the top bar of every TV screen: the name, what is going on, where we are.
+function TvBar({ middle, right, warn }: { middle?: preact.ComponentChildren; right?: preact.ComponentChildren; warn?: boolean }) {
+  return (
+    <header class={warn ? 'tvbar warn' : 'tvbar'}>
+      <span class="logo">Linos</span>
+      {middle}
+      <strong>{right}</strong>
+    </header>
+  )
+}
+
+const roundLabel = () => (round.value ? <span class="cap">{round.value.name}</span> : undefined)
+
 function LobbyView() {
+  const players: Data[] = lobby.value.players
+  const ready = players.filter((p) => p.ready).length
+  const teams: string[] = lobby.value.teams
   return (
     <>
-      <h1>{title.value || 'Linos'}</h1>
-      {results.value && <Results data={results.value} />}
-      {joinUrl.value && <Qr url={joinUrl.value} caption="Scannez pour jouer" />}
-      <p>{lobby.value.players.length} joueurs</p>
-      {lobby.value.teams.length > 0 ? (
+      <TvBar middle={<span class="cap">{title.value}</span>} right={`${players.length} joueurs`} />
+      <div class="lobby">
+        {joinUrl.value ? <Qr url={joinUrl.value} caption="Scannez pour jouer" /> : <div />}
         <div class="team-columns">
-          {[...lobby.value.teams, ''].map((team: string) => {
-            const members = lobby.value.players.filter((p: Data) => (p.team ?? '') === team)
+          {[...teams, ''].map((team) => {
+            const members = players.filter((p) => (p.team ?? '') === team)
             if (team === '' && members.length === 0) return null
             return (
-              <section key={team}>
+              <section key={team} class={team ? '' : 'solo'}>
                 <h2>
-                  {team || 'Sans équipe'} <small>({members.length})</small>
+                  <Glyph team={team} />
+                  {team || (teams.length ? 'Sans équipe' : 'Joueurs')}
+                  <small>
+                    {members.filter((p) => p.ready).length}/{members.length}
+                  </small>
                 </h2>
                 <Players players={members} />
               </section>
             )
           })}
         </div>
-      ) : (
-        <Players players={lobby.value.players} />
-      )}
+      </div>
+      <footer class="lobby-foot">
+        <p>
+          <span>
+            <b class="d">{ready}</b> / {players.length} prêts
+          </span>
+          <span class="muted">Le maître du jeu lance la partie</span>
+        </p>
+        <div class="timebar">
+          <span style={{ width: `${players.length ? (ready / players.length) * 100 : 0}%` }} />
+        </div>
+      </footer>
     </>
   )
 }
@@ -233,22 +291,187 @@ function Players({ players }: { players: Data[] }) {
   return (
     <ul class="players">
       {players.map((p: Data) => (
-        <li key={p.name} class={p.ready ? 'ready' : ''}>
-          {p.name}
-          {p.captain && <small> capitaine</small>}
+        <li key={p.name}>
+          <span>
+            {p.name}
+            {p.captain && <small class="inline"> capitaine</small>}
+          </span>
+          {p.connected === false ? <span class="warn">déconnecté</span> : p.ready ? <span class="good">✓ prêt</span> : <span class="muted">… pas prêt</span>}
         </li>
       ))}
     </ul>
   )
 }
 
-// TimeBar shrinks as time runs out, and turns to a warning for the last 5 seconds.
-function TimeBar({ left, total }: { left: number; total: number }) {
-  const share = total > 0 ? Math.min(1, Math.max(0, left / total)) : 0
+function ThemePick() {
+  const p = pick.value
   return (
-    <div class={left <= 5 ? 'timebar last' : 'timebar'}>
-      <span style={{ width: `${share * 100}%` }} />
-    </div>
+    <>
+      <TvBar middle={roundLabel()} right="Choix du thème" />
+      <h1 class="d">
+        <Glyph team={p.picker?.team} />
+        {chooserName(p)}
+      </h1>
+      <p class="holder">choisit le thème…</p>
+      <ul class="theme-tiles">
+        {p.themes.map((th: Data) => (
+          <li key={th.id} class="d">
+            {th.name}
+          </li>
+        ))}
+      </ul>
+    </>
+  )
+}
+
+function Wagers() {
+  const limits: Data[] = wagerRequest.value.limits
+  return (
+    <>
+      <TvBar middle={roundLabel()} right={`${limits.filter((l) => l.placed).length} / ${limits.length} ont misé`} />
+      <div class="board">
+        <div>
+          <h1 class="d">
+            Faites
+            <br />
+            vos mises
+          </h1>
+          <p class="holder">Chaque équipe mise jusqu'à son score, en secret, sur son téléphone.</p>
+          <p class="holder good">Juste : + la mise</p>
+          <p class="holder bad">Raté : − la mise</p>
+        </div>
+        <ul class="wagers">
+          {limits.map((l) => (
+            <li key={unitName(l)} class={l.placed ? 'placed' : ''}>
+              <span>
+                <Glyph team={l.team} />
+                {unitName(l)}
+              </span>
+              <span class="muted">{scores.value[unitName(l)] ?? 0} pts</span>
+              {l.placed ? <span class="tag fill-good">✓ a misé</span> : <span class="tag warn">en attente</span>}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </>
+  )
+}
+
+// Ranking between rounds: bars, points won in the round, places moved, eliminated teams struck out.
+function Ranking({ data }: { data: Data }) {
+  const rows: Data[] = data.results
+  const max = Math.max(1, ...rows.map((r) => r.score))
+  const before = Object.entries(roundBefore)
+    .sort((a, b) => b[1] - a[1])
+    .map((e) => e[0])
+  return (
+    <section class="ranking">
+      <TvBar middle={<span class="cap">Fin de la manche {data.name}</span>} right={roundNames.value.length ? `${data.index + 1} / ${roundNames.value.length}` : undefined} />
+      <h1 class="d">Classement</h1>
+      <ol>
+        {rows.map((r, i) => {
+          const u = unitName(r)
+          const out = eliminated.value.includes(u)
+          const won = r.score - (roundBefore[u] ?? 0)
+          const was = before.indexOf(u)
+          const moved = was < 0 ? '' : was > i ? `▲ ${was - i}` : was < i ? `▼ ${i - was}` : '='
+          return (
+            <li key={u} class={out ? 'out' : i === 0 ? 'first' : ''} style={{ animationDelay: `${i * 0.12}s` }}>
+              <span class="d">{i + 1}</span>
+              <span class="who">
+                <Glyph team={r.team} />
+                {u}
+              </span>
+              <span class="bar">
+                <i style={{ width: `${(Math.max(0, r.score) / max) * 100}%` }} />
+              </span>
+              <span class="d pts">{r.score}</span>
+              <span class="delta">
+                {out ? (
+                  <span class="tag bad">Éliminée</span>
+                ) : (
+                  <>
+                    {won !== 0 && <span class={won > 0 ? 'good' : 'bad'}>{won > 0 ? `+${won}` : won} </span>}
+                    <span class="muted">{moved}</span>
+                  </>
+                )}
+              </span>
+            </li>
+          )
+        })}
+      </ol>
+    </section>
+  )
+}
+
+// Podium at the end of the game: the top three on steps, the others below, confetti for the winners.
+function Podium({ data }: { data: Data }) {
+  const rows: Data[] = data.results
+  const aborted = data.reason === 'aborted'
+  const confetti = useMemo(
+    () =>
+      Array.from({ length: 26 }, () => ({
+        left: `${Math.random() * 100}%`,
+        size: `${10 + Math.random() * 14}px`,
+        delay: `${-Math.random() * 3.4}s`,
+        duration: `${2.6 + Math.random() * 1.8}s`,
+        opacity: 0.35 + Math.random() * 0.6,
+      })),
+    [],
+  )
+  const step = (r: Data | undefined, place: number) =>
+    r && (
+      <div class={`s${place}`}>
+        <b>
+          <Glyph team={r.team} />
+          {unitName(r)}
+        </b>
+        <span class={place === 1 ? '' : 'muted'}>{r.score} pts</span>
+        <div class="block d">{place}</div>
+      </div>
+    )
+  return (
+    <section class="podium">
+      {!aborted && rows.length > 0 && (
+        <div class="confetti" aria-hidden="true">
+          {confetti.map((c, i) => (
+            <i key={i} style={{ left: c.left, width: c.size, height: c.size, animationDelay: c.delay, animationDuration: c.duration, opacity: c.opacity }} />
+          ))}
+        </div>
+      )}
+      <TvBar middle={<span class="cap">{aborted ? 'Partie annulée' : 'Résultats finaux'}</span>} right={title.value} />
+      {rows[0] && (
+        <>
+          <p class="cap muted">{aborted ? 'En tête à l’arrêt' : 'Et les gagnants sont…'}</p>
+          <h1 class="d winner">
+            <Glyph team={rows[0].team} />
+            {unitName(rows[0])}
+          </h1>
+        </>
+      )}
+      <div class="steps">
+        {step(rows[1], 2)}
+        {step(rows[0], 1)}
+        {step(rows[2], 3)}
+      </div>
+      {rows.length > 3 && (
+        <ol class="rest">
+          {rows.slice(3).map((r, i) => {
+            const out = eliminated.value.includes(unitName(r))
+            return (
+              <li key={unitName(r)} class={out ? 'out' : ''}>
+                <span>
+                  {i + 4}. <Glyph team={r.team} />
+                  {out ? <s>{unitName(r)}</s> : unitName(r)}
+                  {out && <span class="bad"> éliminée</span>}
+                </span>
+                <b>{r.score} pts</b>
+              </li>
+            )
+          })}
+        </ol>
+      )}
+    </section>
   )
 }
 
@@ -257,10 +480,32 @@ function Verdict({ d }: { d: Data }) {
   const who = d.team ? `${d.name} (${d.team})` : d.name
   const found: string[] = d.guesses?.length ? d.guesses : d.guess ? [d.guess] : []
   return (
-    <p class={d.correct ? 'verdict good' : 'verdict bad'}>
+    <p class={d.correct ? 'verdict good d' : 'verdict bad d'}>
       {d.correct ? `✔ ${who} : ${found.join(', ')}` : `✘ ${who} : raté`}
       {d.points ? ` ${d.points > 0 ? '+' : ''}${d.points}` : ''}
     </p>
+  )
+}
+
+// Roulette spins a strip of the tied names and lands on the winner, the holder.
+function Roulette({ names, winner }: { names: string[]; winner: string }) {
+  const strip = [...Array.from({ length: 12 }, (_, i) => names[i % names.length]), winner]
+  return (
+    <div class="roulette">
+      <p>{names.length} buzz en même temps : Linos tire au sort…</p>
+      <div class="window">
+        <ul class="strip d" style={{ '--rows': strip.length }}>
+          {strip.map((n, i) => (
+            <li key={i}>{n}</li>
+          ))}
+        </ul>
+      </div>
+      <ul class="candidates">
+        {names.map((n) => (
+          <li key={n}>{n}</li>
+        ))}
+      </ul>
+    </div>
   )
 }
 
@@ -274,6 +519,9 @@ function TrackView() {
   const outroFile = !!ended.value && !!t.outroMedia
   const src = outroFile ? t.outroMedia : t.media
   const effects = ended.value ? finalEffects(t.reveal, src) : effectsAt(t.reveal, elapsed.value)
+  const steps: Data[] = t.reveal ?? []
+  const stepsShown = ended.value ? steps.length : steps.filter((s) => s.at <= elapsed.value).length
+  const locked = Object.entries(lockedUntil.value).filter(([, until]) => until > elapsed.value)
 
   const reportStarted = () => {
     if (reported.current === t.index) return
@@ -335,48 +583,192 @@ function TrackView() {
 
   return (
     <>
-      <header class="track">
-        {round.value && <span>{round.value.name}</span>}
-        <span>
-          Piste {t.index + 1} / {t.total}
-        </span>
-        {t.owner && <span>Thème de {unitName(t.owner)}</span>}
-        {live.value && !ended.value && <span class="countdown">{Math.max(0, Math.ceil(t.duration - elapsed.value))}</span>}
-      </header>
-      {live.value && !ended.value && <TimeBar left={t.duration - elapsed.value} total={t.duration} />}
-      <Stage
-        key={`${t.index}${outroFile ? '-outro' : ''}`}
-        src={src}
-        effects={effects}
-        imageUrl={mediaUrl}
-        mediaRef={video}
-        onStarted={outroFile ? undefined : reportStarted}
+      <TvBar
+        warn={!!drawing.value}
+        middle={drawing.value ? <span class="tag fill-warn">Égalité de buzz</span> : roundLabel()}
+        right={`Piste ${t.index + 1} / ${t.total}`}
       />
-      {holder.value && tick.value >= 0 && (
-        <div class="holder">
-          <p>
-            {holder.value.name}
-            {holder.value.team && ` (${holder.value.team})`} {t.via === 'device' ? 'répond sur son téléphone' : 'a la main !'}{' '}
-            <strong class="countdown">{Math.max(0, Math.ceil(holder.value.answerTime - (performance.now() - holderSince) / 1000))}</strong>
-          </p>
-          <TimeBar left={holder.value.answerTime - (performance.now() - holderSince) / 1000} total={holder.value.answerTime} />
+      {holder.value && drawing.value && <Roulette key={holderSince} names={drawing.value} winner={holder.value.name} />}
+      {holder.value && !drawing.value && (
+        <div class="hand">
+          <p class="d">{holder.value.name}</p>
+          {holder.value.team && (
+            <p class="cap">
+              <Glyph team={holder.value.team} />
+              {holder.value.team}
+            </p>
+          )}
+          <p class="d">{t.via === 'device' ? 'répond sur son téléphone' : 'a la main !'}</p>
+          {auto.value && <AnswerClock key={holderSince} total={holder.value.answerTime} since={holderSince} />}
         </div>
       )}
       {verdict.value && <Verdict d={verdict.value} />}
-      {!ended.value && (
-        <>
-          <p class="guesses">À deviner : {t.guesses.map((g: Data) => g.label).join(', ')}</p>
-          {answeredBy.value.length > 0 && <p>Ont répondu : {answeredBy.value.join(', ')}</p>}
-          {(t.hints ?? [])
-            .filter((h: Data) => h.at <= elapsed.value)
-            .map((h: Data) => (
-              <p class="hint" key={h.at}>
-                {h.text}
+      <div class="board">
+        <div>
+          <Stage
+            key={`${t.index}${outroFile ? '-outro' : ''}`}
+            src={src}
+            effects={effects}
+            imageUrl={mediaUrl}
+            mediaRef={video}
+            onStarted={outroFile ? undefined : reportStarted}
+          />
+          {steps.length > 0 && (
+            <p class="reveal-steps">
+              <span class="cap muted">
+                Révélation {stepsShown} / {steps.length}
+              </span>
+              <span aria-hidden="true">
+                {steps.map((_, i) => (
+                  <i key={i} class={i < stepsShown ? 'on' : ''} />
+                ))}
+              </span>
+            </p>
+          )}
+          {ended.value && <TrackPoints />}
+        </div>
+        <div>
+          {t.owner && (
+            <p class="tag">
+              <Glyph team={t.owner.team} />
+              Thème de {unitName(t.owner)}
+            </p>
+          )}
+          {!live.value && !ended.value && (
+            <div class="intro">
+              {round.value && (
+                <p class="cap muted">
+                  Manche {round.value.index + 1}
+                  {roundNames.value.length > 0 && ` / ${roundNames.value.length}`}
+                </p>
+              )}
+              <p class="d">{round.value?.name ?? 'Prêts ?'}</p>
+              <p class="cap">Écoutez bien…</p>
+            </div>
+          )}
+          {live.value && !ended.value && (
+            <>
+              <p>
+                {t.mode === 'buzz' && clockRunning.value && !holder.value && <span class="tag fill-good">✓ Buzz ouverts</span>}
               </p>
-            ))}
+              <div class="clock">
+                <span class="d countdown">{Math.max(0, Math.ceil(t.duration - elapsed.value))}</span>
+                {clockRunning.value && (
+                  <span class="eq" aria-hidden="true">
+                    <i />
+                    <i />
+                    <i />
+                    <i />
+                    <i />
+                    <i />
+                    <i />
+                  </span>
+                )}
+              </div>
+              <TimeBar left={t.duration - elapsed.value} total={t.duration} />
+            </>
+          )}
+          {ended.value ? (
+            <TrackAnswers guesses={ended.value.guesses} />
+          ) : (
+            <>
+              <ul class="to-find">
+                {t.guesses.map((g: Data) => {
+                  const f = foundBy.value[g.label]
+                  return (
+                    <li key={g.label} class={f ? 'yes' : ''}>
+                      {f ? `✓ ${g.label} : ${f.name}` : `${g.label} ?`}
+                    </li>
+                  )
+                })}
+              </ul>
+              {answeredBy.value.length > 0 && <p>Ont répondu : {answeredBy.value.join(', ')}</p>}
+              {(t.hints ?? [])
+                .filter((h: Data) => h.at <= elapsed.value)
+                .map((h: Data, i: number) => (
+                  <p class="hint" key={h.at}>
+                    <b class="cap">Indice {i + 1}</b>
+                    {h.text}
+                  </p>
+                ))}
+              {locked.length > 0 && (
+                <p class="muted">
+                  Bloqués :{' '}
+                  {locked.map(([u, until]) => (
+                    <span key={u}>
+                      {' '}
+                      {u} {Math.ceil(until - elapsed.value)} s
+                    </span>
+                  ))}
+                </p>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </>
+  )
+}
+
+// TrackAnswers reveals each guess and who found it.
+function TrackAnswers({ guesses }: { guesses: Data[] }) {
+  return (
+    <>
+      <ul class="found">
+        {guesses.map((g) => {
+          const f = foundBy.value[g.label]
+          return (
+            <li key={g.label} class={f ? 'yes' : ''}>
+              <span class={f ? 'good' : 'muted'}>{f ? '✓' : '–'}</span>
+              <span class="cap muted">{g.label}</span>
+              <b>{g.type === 'text' ? g.answers[0] : String(g.answer)}</b>
+              {f ? (
+                <span>
+                  <Glyph team={f.team} />
+                  {f.name} {f.points > 0 && <b class="good">+{f.points}</b>}
+                </span>
+              ) : (
+                <span class="muted">personne</span>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+      {misses.value.length > 0 && (
+        <>
+          <p class="cap muted">Mauvaises réponses</p>
+          {misses.value.map((m, i) => (
+            <p key={i}>
+              <span class="bad">✘</span> <Glyph team={m.team} />
+              {m.name} {m.points < 0 && <b class="bad">{m.points}</b>}
+            </p>
+          ))}
         </>
       )}
-      {ended.value && <Answers guesses={ended.value.guesses} />}
+    </>
+  )
+}
+
+// TrackPoints sums what each team won on this track.
+function TrackPoints() {
+  const won: Record<string, number> = {}
+  for (const d of [...Object.values(foundBy.value), ...misses.value]) won[d.team ?? d.name] = (won[d.team ?? d.name] ?? 0) + (d.points ?? 0)
+  const rows = Object.entries(won).filter(([, p]) => p !== 0)
+  if (rows.length === 0) return null
+  return (
+    <>
+      <p class="cap muted">Points de cette piste</p>
+      <ul class="scores">
+        {rows.map(([u, p]) => (
+          <li key={u}>
+            <span>
+              <Glyph team={lobby.value.teams.includes(u) ? u : null} />
+              {u}
+            </span>
+            <b class={p > 0 ? 'good' : 'bad'}>{p > 0 ? `+${p}` : p}</b>
+          </li>
+        ))}
+      </ul>
     </>
   )
 }

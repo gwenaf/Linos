@@ -1,6 +1,7 @@
-import { signal } from '@preact/signals'
+import { computed, effect, signal } from '@preact/signals'
+import type { ComponentChildren } from 'preact'
 import { connect, hostRights, onHostMachine, store, type Data } from './ws'
-import { Answers, Banner, Qr, Results, Scores, chooserName, scoreKey, scoreTable, unitName } from './ui'
+import { AnswerClock, Glyph, Results, TimeBar, chooserName, scoreKey, scoreTable, setTeams, unitName } from './ui'
 
 const MASTER_TOKEN = 'linos-master'
 const invite = new URLSearchParams(location.search).get('invite')
@@ -27,13 +28,21 @@ const round = signal<Data>(null)
 const track = signal<Data>(null)
 const trackEnded = signal(false)
 const found = signal<string[]>([])
+// foundBy tells who found each guess of the track, for the answers list.
+const foundBy = signal<Record<string, string>>({})
 const holder = signal<Data>(null)
 const paused = signal<Data>(null)
 const scores = signal<Record<string, number>>({})
+// before holds the scores when the track started: the side column shows what the track changed.
+const before = signal<Record<string, number>>({})
 const results = signal<Data>(null)
 const joinUrls = signal<string[]>([])
-const inviteQr = signal<{ url: string; caption: string } | null>(null)
+const inviteQr = signal<{ url: string; title: string; caption: string; master: boolean } | null>(null)
 const controlMode = signal('master')
+// pauseOnLeave: a player away pauses the game; off, the game goes on and they rejoin when they can.
+const pauseOnLeave = signal(false)
+// holderSince starts the holder's answer countdown, shown here only: the gamemaster decides when to stop it.
+let holderSince = performance.now()
 // Answers typed on phones: the holder's pending answer (buzz mode) and everything answered (simultaneous mode).
 const holderAnswer = signal<Data>(null)
 // checked holds the guesses the gamemaster ticks as found in the holder's answer.
@@ -43,12 +52,33 @@ const pick = signal<Data>(null)
 const wagerRequest = signal<Data>(null)
 const eliminated = signal<string[]>([])
 const tiebreak = signal<string[] | null>(null)
-const events = signal<string[]>([])
-const logEvent = (text: string) => (events.value = [text, ...events.value].slice(0, 8))
+type LogLine = { t: string; m: string; c: string }
+const events = signal<LogLine[]>([])
+const clockTime = () => new Date().toLocaleTimeString('fr-FR')
+// logEvent adds a line to the journal; c is its meaning: good, bad, warn or mu (routine).
+const logEvent = (m: string, c = '') => (events.value = [{ t: clockTime(), m, c }, ...events.value].slice(0, 40))
+const signed = (n: number) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0')
+const who = (d: Data) => (d.team && d.name && d.team !== d.name ? `${d.name} (${d.team})` : unitName(d))
 
 const network = signal<Data>(null)
 const showHelp = signal(false)
 const firewallResult = signal('')
+
+// Track clock, as on the TV and the phones: it stops during pauses and while a player answers.
+const live = signal(false)
+const tick = signal(0)
+setInterval(() => tick.value++, 250)
+let clockBase = 0
+let clockSince: number | null = null
+const clockNow = () => clockBase + (clockSince === null ? 0 : (performance.now() - clockSince) / 1000)
+const clockRunning = computed(() => live.value && !paused.value && !(holder.value && track.value?.pauseOnBuzz !== false))
+effect(() => {
+  if (clockRunning.value && clockSince === null) clockSince = performance.now()
+  if (!clockRunning.value && clockSince !== null) {
+    clockBase = clockNow()
+    clockSince = null
+  }
+})
 
 // The server gives the address players join: the one this page was reached at, or the local ones on localhost.
 if (isLocalPage) {
@@ -90,19 +120,27 @@ conn.on('welcome', (d) => {
 conn.on('state', (d) => {
   state.value = d.state
   lobby.value = d.lobby
+  setTeams(d.lobby.teams)
   configured.value = d.configured ?? null
   controlMode.value = d.configured?.control ?? controlMode.value
+  pauseOnLeave.value = !!d.configured?.pauseOnLeave
+  holderSince = performance.now()
   round.value = d.round ?? null
   track.value = d.track ?? null
   trackEnded.value = d.trackState === 'ended'
+  live.value = d.trackState === 'live'
   found.value = d.found ?? []
   holder.value = d.holder ?? null
   paused.value = d.paused ?? null
   scores.value = scoreTable(d.scores)
+  before.value = scores.value
   pick.value = d.pick ?? null
   wagerRequest.value = d.wager ?? null
   eliminated.value = (d.eliminated ?? []).map(unitName)
   tiebreak.value = d.tiebreak?.map(unitName) ?? null
+  // Set after the signals: the clock effect may already have run with the previous base.
+  clockBase = d.elapsed ?? 0
+  clockSince = clockRunning.value ? performance.now() : null
 })
 conn.on('theme-pick-request', (d) => (pick.value = d))
 conn.on('theme-picked', (d) => {
@@ -116,24 +154,22 @@ conn.on('wagered', (d) => {
     limits: wagerRequest.value.limits.map((l: Data) => (unitName(l) === unitName(d) ? { ...l, placed: true } : l)),
   }
 })
-conn.on('joker-used', (d) => logEvent(`${unitName(d)} joue son joker double`))
-conn.on('head-start-over', () => logEvent("Fin de l'avance du propriétaire du thème"))
+conn.on('joker-used', (d) => logEvent(`${unitName(d)} joue son joker double`, 'warn'))
+conn.on('head-start-over', () => logEvent("Fin de l'avance du propriétaire du thème", 'mu'))
 conn.on('lockout', (d) => logEvent(`${unitName(d)} bloqué ${d.duration} s`))
-conn.on('track-end', (d) => {
-  if (d.reason === 'missed') logEvent('Mauvaise réponse sans rebond : piste terminée')
-})
-conn.on('round-end', (d) => logEvent(`Fin de la manche ${d.name}`))
+conn.on('round-end', (d) => logEvent(`Fin de la manche ${d.name}`, 'mu'))
 conn.on('eliminated', (d) => {
   eliminated.value = [...eliminated.value, ...d.units.map(unitName)]
-  if (d.units.length) logEvent(`Éliminé : ${d.units.map(unitName).join(', ')}`)
+  if (d.units.length) logEvent(`Éliminé : ${d.units.map(unitName).join(', ')}`, 'bad')
 })
 conn.on('tiebreak', (d) => {
   const units: string[] = d.units.map(unitName)
   tiebreak.value = units
-  logEvent(`Mort subite : ${units.join(' contre ')}`)
+  logEvent(`Mort subite : ${units.join(' contre ')}`, 'warn')
 })
 conn.on('lobby-update', (d) => {
   lobby.value = d
+  setTeams(d.teams)
   state.value = d.state
 })
 conn.on('packs', (d) => {
@@ -143,6 +179,7 @@ conn.on('packs', (d) => {
 conn.on('configured', (d) => {
   configured.value = d
   controlMode.value = d.control
+  pauseOnLeave.value = d.pauseOnLeave
 })
 conn.on('answer-submitted', (d) => (holderAnswer.value = d))
 // The players' address with another path, keeping its join key (?k=) on a self-hosted server.
@@ -156,58 +193,89 @@ const joinUrl = (path: string, invite?: string) => {
 conn.on('master-invite', (d) => {
   inviteQr.value = {
     url: joinUrl('/control', d.code),
-    caption: 'Scannez avec le téléphone du maître du jeu, ou ouvrez ce lien sur un autre poste (valable 2 minutes, usage unique)',
+    title: 'Inviter un maître du jeu',
+    caption: 'Scannez avec le téléphone du maître du jeu.',
+    master: true,
   }
 })
 conn.on('reconnect-invite', (d) => {
   inviteQr.value = {
     url: joinUrl('/play', d.code),
-    caption: `Scannez avec le téléphone de ${d.name} pour reprendre sa place (valable 2 minutes, usage unique)`,
+    title: `Reconnecter ${d.name}`,
+    caption: `Scannez avec le téléphone de ${d.name} : il reprend sa place et ses points.`,
+    master: false,
   }
 })
 conn.on('game-start', () => {
   state.value = 'in-progress'
   scores.value = {}
+  before.value = {}
   results.value = null
   round.value = null
   eliminated.value = []
   tiebreak.value = null
   events.value = []
+  logEvent('Partie lancée', 'mu')
 })
 conn.on('round-start', (d) => (round.value = d))
 conn.on('track-start', (d) => {
   track.value = d
   trackEnded.value = false
+  live.value = false
+  clockBase = 0
+  clockSince = null
   found.value = []
+  foundBy.value = {}
   holder.value = null
   holderAnswer.value = null
   submissions.value = []
   pick.value = null
   wagerRequest.value = null
+  before.value = scores.value
+  logEvent(`Piste ${d.index + 1} lancée`, 'mu')
 })
+conn.on('timer-start', () => (live.value = true))
 conn.on('buzz-accepted', (d) => {
   holder.value = d
+  holderSince = performance.now()
   holderAnswer.value = null
   checked.value = []
+  if ((d.candidates ?? []).length > 1) logEvent(`Égalité de buzz : ${d.candidates.join(', ')} — tirage`, 'warn')
+  logEvent(`${who(d)} a la main`)
 })
 conn.on('answer-result', (d) => {
   holder.value = null
   holderAnswer.value = null
-  if (d.correct) found.value = [...found.value, ...(d.guesses?.length ? d.guesses : [d.guess])]
-  if (d.value !== undefined) submissions.value = [...submissions.value, d]
+  const labels: string[] = d.guesses?.length ? d.guesses : d.guess ? [d.guess] : []
+  if (d.correct) {
+    found.value = [...found.value, ...labels]
+    const by = { ...foundBy.value }
+    labels.forEach((l) => (by[l] ??= `${who(d)}${labels.length === 1 && d.points ? ` ${signed(d.points)}` : ''}`))
+    foundBy.value = by
+  }
+  if (d.value !== undefined) submissions.value = [...submissions.value, { ...d, at: clockTime() }]
+  const what = d.value !== undefined ? `${d.guess || 'réponse'} « ${d.value} »` : labels.join(', ')
+  logEvent(
+    `${who(d)} : ${what ? `${what} — ` : ''}${d.correct ? 'trouvé' : 'raté'}${d.points ? `, ${signed(d.points)}` : ''}`,
+    d.correct ? 'good' : 'bad',
+  )
 })
-conn.on('track-end', () => {
+conn.on('track-end', (d) => {
   trackEnded.value = true
+  live.value = false
   holder.value = null
+  if (d.reason === 'missed') logEvent('Mauvaise réponse sans rebond : piste terminée', 'bad')
 })
 conn.on('score-update', (d) => (scores.value = { ...scores.value, [scoreKey(d)]: d.score }))
 conn.on('game-paused', (d) => {
   paused.value = d
   state.value = d.reason === 'control' ? 'paused' : 'technical-pause'
+  logEvent(d.reason === 'control' ? 'Partie en pause' : 'Pause technique', 'warn')
 })
 conn.on('game-resumed', () => {
   paused.value = null
   state.value = 'in-progress'
+  logEvent('Partie reprise', 'mu')
 })
 conn.on('game-end', (d) => {
   results.value = d
@@ -216,161 +284,324 @@ conn.on('game-end', (d) => {
   paused.value = null
 })
 
+const inLobby = () => state.value === 'lobby' || state.value === 'ready'
+const master = () => configured.value?.control !== 'auto'
+const remaining = (t: Data) => t.guesses.filter((g: Data) => !found.value.includes(g.label))
+const validate = (labels: string[]) => conn.send('validate', labels.length > 0 ? { correct: true, guesses: labels } : { correct: false })
+const toggle = (label: string) =>
+  (checked.value = checked.value.includes(label) ? checked.value.filter((x) => x !== label) : [...checked.value, label])
+const openHost = () => window.open('/host', 'linos-host')
+const reconfigure = (pack: string) => conn.send('configure', { pack, control: controlMode.value, pauseOnLeave: pauseOnLeave.value })
+
+// Keyboard: the gamemaster keeps the hands on the keys during a game; nothing fires while typing.
+addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement).closest?.('input, select, textarea')) return
+  const k = e.key.toLowerCase()
+  const t = track.value
+  if (k === 'escape' && inviteQr.value) inviteQr.value = null
+  else if (inLobby()) return
+  else if (paused.value) {
+    if (k !== 'enter') return
+    conn.send('resume')
+  } else if (holder.value && master() && t && !trackEnded.value && /^([1-9]|enter|t|m)$/.test(k)) {
+    const g = remaining(t)
+    if (k === 'enter') validate(checked.value)
+    else if (k === 't') validate(g.map((x: Data) => x.label))
+    else if (k === 'm') validate([])
+    else if (g[+k - 1]) toggle(g[+k - 1].label)
+  } else if (k === 'enter' && t && trackEnded.value && !pick.value && !wagerRequest.value) conn.send('skip')
+  else if (k === 's') conn.send('skip')
+  else if (k === 'p' && state.value === 'in-progress') conn.send('pause')
+  else return
+  e.preventDefault()
+})
+
 export default function Control() {
-  const inLobby = state.value === 'lobby' || state.value === 'ready'
   return (
-    <main class="control">
-      <Banner />
-      <header>
-        {isLocalPage && <a href="/edit">Éditeur de packs</a>}
-        <span class={conn.connected.value ? 'status ok' : 'status'}>{conn.connected.value ? 'Connecté' : 'Reconnexion…'}</span>
-        {isLocalPage && <button onClick={() => window.open('/host', 'linos-host')}>Ouvrir l'écran de jeu</button>}
-        {isLocalPage && <button onClick={() => conn.send('master-invite')}>Inviter un maître du jeu</button>}
-      </header>
+    <main class="desk control">
+      <Top />
       {conn.error.value && (
-        <p class="error" onClick={() => (conn.error.value = '')}>
-          {conn.error.value}
+        <p class="warning ct-error" onClick={() => (conn.error.value = '')}>
+          <span>{conn.error.value}</span>
         </p>
       )}
-      {inviteQr.value && (
-        <section onClick={() => (inviteQr.value = null)}>
-          <Qr url={inviteQr.value.url} caption={inviteQr.value.caption} />
-          {navigator.clipboard && (
-            <button
-              onClick={(e) => {
-                e.stopPropagation()
-                navigator.clipboard.writeText(inviteQr.value!.url).then(() => logEvent('Lien d’invitation copié'))
-              }}
-            >
-              Copier le lien
-            </button>
-          )}
-        </section>
+      {inviteQr.value && <Invite />}
+      {inLobby() ? (
+        <Lobby />
+      ) : (
+        <div class="ct-body">
+          <section class="pane ct-main">
+            <Game />
+          </section>
+          <Side />
+        </div>
       )}
-      {inLobby ? <Lobby /> : <Game />}
-      <Scores scores={scores.value} />
     </main>
   )
 }
 
-function Lobby() {
+// Top is the page's bar: where we are, the connection, the screens to open, and the game's progress by round.
+function Top() {
+  const c = configured.value
+  const game = !inLobby()
+  const sub = c && [c.title || c.pack, lobby.value.teams.length ? 'en équipes' : 'chacun pour soi', master() ? 'maître du jeu' : 'automatique']
   return (
-    <>
-      {results.value && <Results data={results.value} />}
-      {isLocalPage && (
-        <section>
-          <h2>Rejoindre</h2>
-          {network.value?.categories?.includes('Public') && (
-            <p class="warning">
-              Ce réseau est classé « Public » : Windows peut bloquer les téléphones. <button onClick={allowFirewall}>Autoriser Linos dans le pare-feu</button>
-            </p>
-          )}
-          {joinUrls.value.length > 0 ? (
-            <Qr url={joinUrls.value[0]} caption="Les joueurs scannent ce code, sur le même Wi-Fi" />
-          ) : (
-            <p>Aucune adresse réseau locale trouvée : vérifiez la connexion Wi-Fi.</p>
-          )}
-          <ul>
-            {joinUrls.value.map((url) => (
-              <li key={url}>
-                <code>{url}</code>
-                {network.value && url.includes(`//${network.value.hotspot}`) && <small>Point d'accès Windows : 8 appareils maximum par défaut</small>}
-              </li>
-            ))}
-          </ul>
-          <button onClick={() => (showHelp.value = !showHelp.value)}>Les téléphones n'arrivent pas à se connecter ?</button>
-          {firewallResult.value && <p>{firewallResult.value}</p>}
-          {showHelp.value && <NetworkHelp />}
-        </section>
-      )}
-      <section>
-        <h2>Pack</h2>
-        <button onClick={() => conn.send('list-packs')}>Actualiser</button>
-        <p>
-          <label>
-            <input type="radio" name="control" checked={controlMode.value === 'master'} onChange={() => (controlMode.value = 'master')} /> Maître du jeu : je
-            valide les réponses
-          </label>
-          <label>
-            <input type="radio" name="control" checked={controlMode.value === 'auto'} onChange={() => (controlMode.value = 'auto')} /> Automatique : réponses
-            sur les téléphones, validées par Linos
-          </label>
-        </p>
-        {packs.value.length === 0 && (
-          <p>
-            Aucun pack trouvé dans <code>{packsDir.value}</code> : placez-y un dossier de pack ou un fichier .linospack, puis actualisez.
-          </p>
+    <header class="ct-top">
+      <div class="row">
+        <span class="logo-s">Linos</span>
+        <span class="mu">/</span>
+        <b>Régie</b>
+        {game && sub && <span class="mu ct-sub">· {sub.join(' · ')}</span>}
+        <span class="spacer" />
+        {conn.connected.value ? <span class="t good">✓ Connecté</span> : <span class="t warn">↻ Reconnexion…</span>}
+        {isLocalPage && (
+          <button class="sm" onClick={openHost}>
+            Ouvrir l'écran de jeu
+          </button>
         )}
         {isLocalPage && (
-          <p>
-            <a href="/edit">Créer un pack depuis vos musiques, ou ajouter un .linospack reçu</a>
-          </p>
+          <button class="sm" onClick={() => conn.send('master-invite')}>
+            Inviter un maître du jeu
+          </button>
         )}
-        <ul class="packs">
-          {packs.value.map((p) => (
-            <li key={p.name}>
-              <button disabled={!!p.error} class={configured.value?.pack === p.name ? 'selected' : ''} onClick={() => conn.send('configure', { pack: p.name, control: controlMode.value })}>
-                {p.title || p.name}
-              </button>
-              {p.error && <small class="error">{p.error}</small>}
-            </li>
-          ))}
-        </ul>
+        {isLocalPage && !game && (
+          <a class="btn sm ghost" href="/edit">
+            Éditeur de packs
+          </a>
+        )}
+      </div>
+      {game && track.value && <RoundBar t={track.value} />}
+    </header>
+  )
+}
+
+// segments cuts the game into its rounds: where each starts, how many tracks it has, and the track playing in it.
+function segments(t: Data) {
+  const starts: Data[] = (t.rounds ?? []).length ? t.rounds : [{ round: -1, index: 0 }]
+  const names: string[] = configured.value?.rounds ?? []
+  return starts.map((r, i) => {
+    const n = Math.max(1, (starts[i + 1]?.index ?? t.total) - r.index)
+    const pos = t.index + 1 - r.index
+    return { key: r.index, n, pos, current: pos >= 1 && pos <= n, name: r.round >= 0 ? `${r.round + 1} · ${names[r.round] ?? ''}` : 'Partie' }
+  })
+}
+
+// where says the round and the track playing: ["Manche 2 · À la carte", "piste 7 / 12"]; no round name without rounds.
+function where(t: Data): [string, string] {
+  const s = segments(t).find((x) => x.current)
+  if (!s) return ['', `piste ${t.index + 1} / ${t.total}`]
+  return [s.name === 'Partie' ? '' : `Manche ${s.name}`, `piste ${s.pos} / ${s.n}`]
+}
+
+function RoundBar({ t }: { t: Data }) {
+  return (
+    <div class="roundbar" role="progressbar" aria-label="Avancement de la partie" aria-valuemin={0} aria-valuemax={t.total} aria-valuenow={t.index + 1}>
+      {segments(t).map((s) => (
+        <div key={s.key} class={s.current ? 'cur' : ''} style={{ flex: s.n }}>
+          <span>
+            <i style={{ width: `${Math.min(1, Math.max(0, s.pos / s.n)) * 100}%` }} />
+          </span>
+          <small>
+            {s.name}
+            {s.current && ` · piste ${s.pos}/${s.n}`}
+          </small>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+// Invite shows a QR code that gives a phone a place: the gamemaster's, or a disconnected player's.
+function Invite() {
+  const q = inviteQr.value!
+  const close = () => (inviteQr.value = null)
+  return (
+    <div class="ct-overlay" onClick={close}>
+      <section role="dialog" aria-modal="true" aria-labelledby="inv-t" class="ct-dialog col" onClick={(e) => e.stopPropagation()}>
+        <div class="row ct-between">
+          <h1 id="inv-t" class="d">
+            {q.title}
+          </h1>
+          <button class="sm ghost" onClick={close}>
+            Fermer <span class="kbd">Échap</span>
+          </button>
+        </div>
+        <div class="row ct-top-align">
+          <img class="ct-qr" src={`/qr.png?data=${encodeURIComponent(q.url)}`} alt={`QR code : ${q.caption}`} />
+          <div class="col ct-grow">
+            <p class="ct-lead">
+              <b>{q.caption}</b>
+              {q.master && ' Il valide les réponses et pilote la partie depuis la salle ; cet écran reste utilisable.'}
+            </p>
+            <ul class="col ct-tight">
+              {q.master && <li class="good">✓ Voit les réponses avant tout le monde</li>}
+              <li class="good">✓ Même Wi-Fi que les joueurs · valable 2 minutes, une seule fois</li>
+              {q.master && <li class="warn">▲ Ne le montrez pas sur le grand écran : ce code donne la main sur la partie</li>}
+            </ul>
+            <div class="row ct-link">
+              <code>{q.url}</code>
+              {navigator.clipboard && (
+                <button class="sm" onClick={() => navigator.clipboard.writeText(q.url).then(() => logEvent('Lien d’invitation copié', 'mu'))}>
+                  Copier le lien
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
       </section>
-      <Teams />
-      <section>
-        <h2>Joueurs ({lobby.value.players.length})</h2>
-        <table>
-          <tbody>
-            {lobby.value.players.map((p: Data) => (
-              <tr key={p.name}>
-                <td>{p.name}</td>
-                <td>
-                  {lobby.value.teams.length > 0 ? (
-                    <select value={p.team ?? ''} onChange={(e) => conn.send('move-player', { name: p.name, team: (e.target as HTMLSelectElement).value })}>
-                      <option value="">sans équipe</option>
-                      {lobby.value.teams.map((t: string) => (
-                        <option key={t} value={t}>
-                          {t}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    p.team
-                  )}{' '}
-                  {p.team &&
-                    (p.captain ? (
-                      <small title="Choisit les thèmes pour l'équipe">capitaine</small>
-                    ) : (
-                      <button class="link" onClick={() => conn.send('set-captain', { name: p.name })}>
-                        nommer capitaine
-                      </button>
-                    ))}
-                </td>
-                <td>{p.connected ? (p.ready ? 'Prêt' : 'Pas prêt') : 'Déconnecté'}</td>
-                <td>
-                  {!p.connected && (
-                    <button onClick={() => conn.send('reconnect-invite', { name: p.name })}>Reconnecter</button>
-                  )}
-                  <button onClick={() => conn.send('kick', { name: p.name })}>Exclure</button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <button class="primary" disabled={state.value !== 'ready' || !configured.value} onClick={() => conn.send('start-game')}>
-          Lancer la partie
-        </button>
-        {!configured.value && <small>Choisissez un pack.</small>}
-        {configured.value && state.value !== 'ready' && <small>Tous les joueurs connectés doivent être prêts.</small>}
-      </section>
+    </div>
+  )
+}
+
+function Lobby() {
+  let n = 0
+  const section = (title: string) => `${++n} · ${title}`
+  return (
+    <>
+      <div class="ct-lobby">
+        {results.value && (
+          <div class="ct-full">
+            <Results data={results.value} />
+          </div>
+        )}
+        {isLocalPage && <Join title={section('Rejoindre')} />}
+        <PackPick title={section('Pack et arbitrage')} />
+        <Teams title={section(`Équipes · ${lobby.value.teams.length}`)} />
+        <Players title={section(`Joueurs · ${lobby.value.players.length}`)} />
+      </div>
+      <LobbyFoot />
     </>
+  )
+}
+
+function Join({ title }: { title: string }) {
+  const [url, ...others] = joinUrls.value
+  return (
+    <section class="col ct-join" aria-label="Rejoindre">
+      <h2 class="lab">{title}</h2>
+      <div class="col ct-box">
+        {url ? (
+          <>
+            <img class="ct-qr" src={`/qr.png?data=${encodeURIComponent(url)}`} alt="QR code pour rejoindre la partie" />
+            <span>Les joueurs scannent ce code, sur le même Wi-Fi.</span>
+            <code class="ct-url">{url}</code>
+            {others.map((u) => (
+              <span key={u} class="note">
+                aussi : {u}
+                {network.value && u.includes(`//${network.value.hotspot}`) && ' · point d’accès Windows : 8 appareils maximum par défaut'}
+              </span>
+            ))}
+          </>
+        ) : (
+          <span>Aucune adresse réseau locale trouvée : vérifiez la connexion Wi-Fi.</span>
+        )}
+      </div>
+      {network.value?.categories?.includes('Public') && (
+        <div class="col ct-box ct-warnbox">
+          <b class="warn">▲ Réseau classé « Public »</b>
+          <span>Windows peut bloquer les téléphones.</span>
+          <button class="sm warn" style={{ alignSelf: 'flex-start' }} onClick={allowFirewall}>
+            Autoriser Linos dans le pare-feu
+          </button>
+        </div>
+      )}
+      {firewallResult.value && <p class="note">{firewallResult.value}</p>}
+      <button class="link" onClick={() => (showHelp.value = !showHelp.value)}>
+        Les téléphones n'arrivent pas à se connecter ?
+      </button>
+      {showHelp.value && <NetworkHelp />}
+    </section>
+  )
+}
+
+function PackPick({ title }: { title: string }) {
+  const c = configured.value
+  const setMode = (mode: string) => {
+    controlMode.value = mode
+    if (c) reconfigure(c.pack)
+  }
+  return (
+    <section class="col ct-pack" aria-label="Pack et arbitrage">
+      <div class="row ct-between">
+        <h2 class="lab">{title}</h2>
+        <button class="sm ghost" onClick={() => conn.send('list-packs')}>
+          ↻ Actualiser
+        </button>
+      </div>
+      {packs.value.length === 0 && (
+        <p class="warning">
+          <span>
+            Aucun pack trouvé dans <code>{packsDir.value}</code> : placez-y un dossier de pack ou un fichier .linospack, puis actualisez.
+          </span>
+        </p>
+      )}
+      <div class="col ct-tight" role="radiogroup" aria-label="Pack">
+        {packs.value.map((p) => {
+          const on = c?.pack === p.name
+          return p.error ? (
+            <div key={p.name} class="card ct-off">
+              <b>{p.title || p.name}</b>
+              <small class="warn">▲ Injouable : {p.error}</small>
+            </div>
+          ) : (
+            <button key={p.name} class={on ? 'card selected' : 'card'} role="radio" aria-checked={on} onClick={() => reconfigure(p.name)}>
+              <span class="card-head">
+                <b>{p.title || p.name}</b>
+                {on && <span class="t fg">choisi</span>}
+              </span>
+              {on && (
+                <small>
+                  {c.rounds?.length ? `${c.rounds.length} manche${c.rounds.length > 1 ? 's' : ''} · ` : ''}
+                  {c.tracks} piste{c.tracks > 1 ? 's' : ''}
+                  {c.author ? ` · ${c.author}` : ''}
+                </small>
+              )}
+            </button>
+          )
+        })}
+      </div>
+      {isLocalPage && <a href="/edit">Créer un pack depuis vos musiques, ou ajouter un .linospack reçu</a>}
+      <fieldset class="col ct-tight">
+        <legend>Qui valide les réponses ?</legend>
+        <label class={controlMode.value === 'master' ? 'dis on' : 'dis'}>
+          <input type="radio" name="control" checked={controlMode.value === 'master'} onChange={() => setMode('master')} />
+          <span>
+            <b>Maître du jeu</b>
+            <br />
+            <span class="note">je valide les réponses à l'oral</span>
+          </span>
+        </label>
+        <label class={controlMode.value === 'auto' ? 'dis on' : 'dis'}>
+          <input type="radio" name="control" checked={controlMode.value === 'auto'} onChange={() => setMode('auto')} />
+          <span>
+            <b>Automatique</b>
+            <br />
+            <span class="note">réponses sur les téléphones, validées par Linos</span>
+          </span>
+        </label>
+      </fieldset>
+      <label class="row ct-top-align ct-check-line">
+        <input
+          type="checkbox"
+          checked={pauseOnLeave.value}
+          onChange={(e) => {
+            pauseOnLeave.value = e.currentTarget.checked
+            if (c) reconfigure(c.pack)
+          }}
+        />
+        <span>
+          Mettre en pause quand un joueur se déconnecte plus de 15 s
+          <br />
+          <span class="note">sinon la partie continue et il revient quand il peut</span>
+        </span>
+      </label>
+    </section>
   )
 }
 
 // Teams lets the gamemaster set the teams up before players join: once one is created, players pick
 // among them instead of typing their own.
-function Teams() {
+function Teams({ title }: { title: string }) {
   const create = (e: Event) => {
     e.preventDefault()
     const input = (e.target as HTMLFormElement).elements.namedItem('team') as HTMLInputElement
@@ -378,31 +609,163 @@ function Teams() {
     input.value = ''
   }
   return (
-    <section>
-      <h2>Équipes</h2>
+    <section class="col ct-teams" aria-label="Équipes">
+      <h2 class="lab">{title}</h2>
       {lobby.value.teams.length > 0 && (
-        <ul class="teams">
+        <ul class="row">
           {lobby.value.teams.map((t: string) => (
-            <li key={t}>
-              {t} <small>({lobby.value.players.filter((p: Data) => p.team === t).length})</small>{' '}
-              <button title="Supprimer l'équipe : ses joueurs restent, sans équipe" onClick={() => confirm(`Supprimer l'équipe « ${t} » ?`) && conn.send('delete-team', { team: t })}>
+            <li key={t} class="t ct-chip">
+              <Glyph team={t} />
+              {t} <span class="mu">{lobby.value.players.filter((p: Data) => p.team === t).length}</span>
+              <button
+                class="sm ghost"
+                aria-label={`Supprimer l'équipe ${t}`}
+                title="Supprimer l'équipe : ses joueurs restent, sans équipe"
+                onClick={() => confirm(`Supprimer l'équipe « ${t} » ?`) && conn.send('delete-team', { team: t })}
+              >
                 ×
               </button>
             </li>
           ))}
         </ul>
       )}
-      <form onSubmit={create}>
-        <input name="team" placeholder="Nom de l'équipe" maxLength={32} /> <button>Créer l'équipe</button>
+      <form class="row" onSubmit={create}>
+        <input name="team" placeholder="Nom de l'équipe" maxLength={32} aria-label="Nom de l'équipe" />
+        <button>Créer l'équipe</button>
       </form>
-      <p>
-        <small>
-          {lobby.value.teamsFixed
-            ? 'Les joueurs choisissent parmi ces équipes. Changez un joueur d’équipe ou de capitaine dans la liste ci-dessous.'
-            : 'Sans équipe créée ici, chaque joueur tape le nom de la sienne. En créer une impose la liste.'}
-        </small>
+      <p class="note">
+        {lobby.value.teamsFixed
+          ? 'Les joueurs choisissent parmi ces équipes. Le capitaine choisit les thèmes pour son équipe.'
+          : 'Sans équipe créée ici, chaque joueur tape le nom de la sienne. En créer une impose la liste.'}
       </p>
     </section>
+  )
+}
+
+function Players({ title }: { title: string }) {
+  const teams: string[] = lobby.value.teams
+  return (
+    <section class="col ct-full" aria-label="Joueurs">
+      <h2 class="lab">{title}</h2>
+      {lobby.value.players.length === 0 ? (
+        <p class="note">Personne pour l'instant : les joueurs apparaissent ici dès qu'ils ont scanné le code.</p>
+      ) : (
+        <div class="table ct-players">
+          <table>
+            <thead>
+              <tr>
+                <th>Joueur</th>
+                <th>Équipe</th>
+                <th>État</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {lobby.value.players.map((p: Data) => (
+                <tr key={p.name}>
+                  <td>
+                    <b>{p.name}</b>{' '}
+                    {p.captain && (
+                      <span class="t ct-tiny" title="Choisit les thèmes pour l'équipe">
+                        capitaine
+                      </span>
+                    )}
+                  </td>
+                  <td>
+                    {teams.length > 0 ? (
+                      <select
+                        aria-label={`Équipe de ${p.name}`}
+                        value={p.team ?? ''}
+                        onChange={(e) => conn.send('move-player', { name: p.name, team: (e.target as HTMLSelectElement).value })}
+                      >
+                        <option value="">sans équipe</option>
+                        {teams.map((t) => (
+                          <option key={t} value={t}>
+                            {t}
+                          </option>
+                        ))}
+                      </select>
+                    ) : p.team ? (
+                      <>
+                        <Glyph team={p.team} />
+                        {p.team}
+                      </>
+                    ) : (
+                      <span class="mu">sans équipe</span>
+                    )}
+                  </td>
+                  <td class={p.connected ? (p.ready ? 'good' : 'mu') : 'warn'} style={{ fontWeight: 700 }}>
+                    {p.connected ? (p.ready ? '✓ prêt' : '… pas prêt') : '⚠ déconnecté'}
+                  </td>
+                  <td>
+                    <div class="row ct-end">
+                      {!p.connected && (
+                        <button class="sm" onClick={() => conn.send('reconnect-invite', { name: p.name })}>
+                          Reconnecter
+                        </button>
+                      )}
+                      {p.team && !p.captain && (
+                        <button class="sm ghost" onClick={() => conn.send('set-captain', { name: p.name })}>
+                          nommer capitaine
+                        </button>
+                      )}
+                      <button class="sm ghost mu" onClick={() => conn.send('kick', { name: p.name })}>
+                        Exclure
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  )
+}
+
+// LobbyFoot says who is ready and starts the game.
+function LobbyFoot() {
+  const ps: Data[] = lobby.value.players
+  const ready = ps.filter((p) => p.connected && p.ready).length
+  const waiting = ps.filter((p) => p.connected && !p.ready).length
+  const off = ps.filter((p) => !p.connected).map((p) => p.name)
+  return (
+    <footer class="ct-footbar">
+      <div class="col ct-grow ct-tight">
+        <span>
+          <b class="ct-big">
+            {ready} / {ps.length}
+          </b>{' '}
+          prêt{ready > 1 ? 's' : ''}
+          {waiting > 0 && (
+            <>
+              {' · '}
+              <span class="warn">
+                {waiting} pas prêt{waiting > 1 ? 's' : ''}
+              </span>
+            </>
+          )}
+          {off.length > 0 && (
+            <>
+              {' · '}
+              <span class="warn">
+                {off.length} déconnecté{off.length > 1 ? 's' : ''} ({off.join(', ')})
+              </span>
+            </>
+          )}
+        </span>
+        <div class="ct-bar">
+          <i style={{ width: `${ps.length ? (ready / ps.length) * 100 : 0}%` }} />
+        </div>
+      </div>
+      <span class="note ct-hint">
+        {!configured.value ? 'Choisissez un pack.' : state.value !== 'ready' ? 'Tous les joueurs connectés doivent être prêts.' : 'Tout le monde est prêt.'}
+      </span>
+      <button class="primary ct-go" disabled={state.value !== 'ready' || !configured.value} onClick={() => conn.send('start-game')}>
+        Lancer la partie
+      </button>
+    </footer>
   )
 }
 
@@ -446,147 +809,508 @@ function NetworkHelp() {
   )
 }
 
+// Side is the column beside the game: scores with what the last track changed, the journal, and the game actions.
+function Side() {
+  const rows = Object.entries(scores.value).sort((a, b) => b[1] - a[1])
+  const teams: string[] = lobby.value.teams
+  return (
+    <aside class="ct-side">
+      <section class="col ct-tight" aria-label="Scores">
+        <div class="row ct-between">
+          <h2 class="lab">Scores</h2>
+          <span class="note">dernière piste</span>
+        </div>
+        {rows.length === 0 && <p class="note">Aucun point pour l'instant.</p>}
+        <ol class="ct-scores">
+          {rows.map(([name, score], i) => {
+            const d = score - (before.value[name] ?? 0)
+            const out = eliminated.value.includes(name)
+            return (
+              <li key={name} class={[i === 0 && 'first', out && 'out'].filter(Boolean).join(' ')}>
+                <span class="mu">{i + 1}</span>
+                <span class="ct-grow">
+                  <Glyph team={teams.includes(name) ? name : null} />
+                  {name}
+                </span>
+                <span class={d > 0 ? 'good' : d < 0 ? 'bad' : 'mu'}>{d ? signed(d) : '·'}</span>
+                <b>{score}</b>
+              </li>
+            )
+          })}
+        </ol>
+      </section>
+      <section class="col ct-tight ct-grow" aria-label="Journal">
+        <h2 class="lab">Journal</h2>
+        <ol class="ct-log" aria-live="polite">
+          {events.value.map((e, i) => (
+            <li key={events.value.length - i} class={e.c}>
+              <span class="mu">{e.t}</span>
+              <span>{e.m}</span>
+            </li>
+          ))}
+        </ol>
+      </section>
+      <section class="col ct-tight ct-actions" aria-label="Partie">
+        {state.value === 'in-progress' ? (
+          <button onClick={() => conn.send('pause')}>
+            ‖ Pause <span class="kbd">P</span>
+          </button>
+        ) : (
+          <button disabled>En pause</button>
+        )}
+        <button onClick={() => conn.send('end-game')}>Terminer la partie</button>
+        <button class="danger ct-dashed" onClick={() => confirm('Annuler la partie ? Les scores ne seront pas conservés.') && conn.send('abort')}>
+          ✕ Annuler la partie…
+        </button>
+        <span class="note">Annuler efface les scores : une confirmation est demandée.</span>
+      </section>
+    </aside>
+  )
+}
+
 function Game() {
   const t = track.value
   const p = paused.value
+  const notes = (
+    <>
+      {tiebreak.value && <p class="warning">Mort subite : {tiebreak.value.join(' contre ')}</p>}
+      {eliminated.value.length > 0 && <p class="note">Éliminés : {eliminated.value.join(', ')}</p>}
+    </>
+  )
+  if (p) return <Paused p={p} />
+  if (pick.value) return <Pick>{notes}</Pick>
+  if (wagerRequest.value) return <Wager>{notes}</Wager>
+  if (!t) return <p class="note">La partie commence…</p>
+  if (trackEnded.value) return <Interlude t={t} />
   return (
     <>
-      {p && (
-        <section class="warning">
-          {p.reason === 'control' ? (
-            <p>Partie en pause.</p>
-          ) : (
-            <>
-              <p>Pause technique.</p>
-              {p.hostMissing && <p>L'écran de jeu est déconnecté : rouvrez-le.</p>}
-              {p.missingPlayers.map((name: string) => (
-                <p key={name}>
-                  {name} est déconnecté.{' '}
-                  <button onClick={() => conn.send('reconnect-invite', { name })}>Reconnecter</button>
-                  <button onClick={() => conn.send('kick', { name })}>Exclure</button>
-                </p>
-              ))}
-            </>
+      {notes}
+      <Playing t={t} />
+    </>
+  )
+}
+
+// roundLine names the round under way, before its track is known (theme choice, wagers).
+const roundLine = () => (round.value ? `Manche ${round.value.index + 1} · ${round.value.name}` : 'Partie')
+
+// Foot holds the action that moves the game on, with a word on what it does.
+function Foot({ children, note }: { children: ComponentChildren; note?: string }) {
+  return (
+    <div class="row ct-foot">
+      {children}
+      {note && <span class="note">{note}</span>}
+    </div>
+  )
+}
+
+// answerText is the expected answer of a guess; acceptedText the other spellings taken.
+const answerText = (g: Data) => (g.type === 'text' ? (g.answers ?? [])[0] : String(g.answer ?? ''))
+const acceptedText = (g: Data) => (g.type === 'text' && g.answers?.length > 1 ? ` · réponses acceptées : ${g.answers.slice(1).join(', ')}` : '')
+
+// Playing is a track under way: the time left, what is to find, then the buzz or the typed answers.
+function Playing({ t }: { t: Data }) {
+  const h = holder.value
+  const status = !live.value ? ['mu', '… Chargement'] : clockRunning.value ? ['good', '▶ Musique en cours'] : ['warn', '‖ Musique en pause']
+  return (
+    <>
+      <div class="row">
+        <span class="lab">{where(t).filter(Boolean).join(' · ')}</span>
+        {t.owner && (
+          <span class="t">
+            <Glyph team={t.owner.team} />
+            Thème de {unitName(t.owner)}
+          </span>
+        )}
+        {!master() && <span class="t mu">Automatique : Linos valide</span>}
+        <span class="spacer" />
+        <span class={`t ${status[0]}`}>{status[1]}</span>
+      </div>
+      <h1 class="d ct-title">{t.guesses.map(answerText).filter(Boolean).join(' — ')}</h1>
+      {h ? <Hand t={t} h={h} /> : <Clock t={t} />}
+      {!h && <AnswerList t={t} />}
+      {!h && t.mode !== 'simultaneous' && (
+        <div class="col ct-wait">
+          <span class="lab">En attente d'un buzz</span>
+          <span>Dès qu'un joueur buzze, son nom{master() ? ' et les boutons de validation apparaissent' : ' apparaît'} ici.</span>
+        </div>
+      )}
+      {t.mode === 'simultaneous' && <Submissions />}
+      <Foot note="termine la piste sans attendre et lance la suivante">
+        <button class={h ? 'ghost' : ''} onClick={() => conn.send('skip')}>
+          Passer la piste <span class="kbd">S</span>
+        </button>
+      </Foot>
+    </>
+  )
+}
+
+// Clock is the time left of the extract, and whether players can buzz.
+function Clock({ t }: { t: Data }) {
+  void tick.value // the countdown redraws
+  const left = Math.max(0, t.duration - clockNow())
+  return (
+    <section class="row ct-clock" aria-label="Extrait">
+      <div class="col ct-tight">
+        <span class="lab">Reste</span>
+        <span>
+          <b class="d ct-huge">{Math.ceil(left)}</b> <span class="mu">s</span>
+        </span>
+      </div>
+      <div class="col ct-grow">
+        <TimeBar left={left} total={t.duration} />
+        <div class="row">
+          {clockRunning.value && t.mode !== 'simultaneous' && <span class="t fg">✓ Buzz ouverts</span>}
+          {t.mode === 'simultaneous' && (
+            <span>
+              <b>{submissions.value.length}</b> réponse{submissions.value.length > 1 ? 's' : ''} reçue{submissions.value.length > 1 ? 's' : ''} · tout le
+              monde répond en même temps, sur son téléphone
+            </span>
           )}
-          <button class="primary" onClick={() => conn.send('resume')}>
-            {p.reason === 'control' ? 'Reprendre' : 'Reprendre sans les absents'}
-          </button>
-        </section>
-      )}
-      {round.value && <h2>Manche : {round.value.name}</h2>}
-      {tiebreak.value && <p class="holder">Mort subite : {tiebreak.value.join(' contre ')}</p>}
-      {eliminated.value.length > 0 && <p>Éliminés : {eliminated.value.join(', ')}</p>}
-      {pick.value && (
-        <section>
-          <p>
-            <strong>{chooserName(pick.value)}</strong> choisit un thème parmi : {pick.value.themes.map((th: Data) => th.name).join(', ')}
-          </p>
-          <button onClick={() => conn.send('skip')}>Passer ce choix</button>
-        </section>
-      )}
-      {wagerRequest.value && (
-        <section>
-          <h3>Mises</h3>
-          <ul>
-            {wagerRequest.value.limits.map((l: Data) => (
-              <li key={unitName(l)}>
-                {unitName(l)} (jusqu'à {l.max}) : {l.placed ? 'misé' : 'en attente'}
-              </li>
-            ))}
-          </ul>
-          <button onClick={() => conn.send('skip')}>Passer cette piste</button>
-        </section>
-      )}
-      {events.value.length > 0 && (
-        <ul class="events">
-          {events.value.map((e, i) => (
-            <li key={i}>{e}</li>
-          ))}
-        </ul>
-      )}
-      {t && (
-        <section>
-          <h2>
-            Piste {t.index + 1} / {t.total}
-            {trackEnded.value && ' (terminée)'}
+        </div>
+      </div>
+    </section>
+  )
+}
+
+// AnswerList shows what is to find, here only, and who found what.
+function AnswerList({ t, ended }: { t: Data; ended?: boolean }) {
+  const n = t.guesses.filter((g: Data) => found.value.includes(g.label)).length
+  return (
+    <section class="col ct-tight" aria-label="Réponses">
+      {!ended && (
+        <div class="row ct-between">
+          <h2 class="ct-h2">
+            Réponses <span class="note">· visibles ici seulement</span>
           </h2>
-          <Answers guesses={t.guesses.filter((g: Data) => !found.value.includes(g.label))} />
-          {found.value.length > 0 && <p>Trouvé : {found.value.join(', ')}</p>}
-          {holder.value && (
-            <div class="holder">
-              <p>
-                <strong>{holder.value.name}</strong>
-                {holder.value.team && ` (${holder.value.team})`} a la main
-              </p>
-              {holderAnswer.value && (
-                <p>
-                  Réponse : <strong>{holderAnswer.value.value}</strong> ({holderAnswer.value.guess}, jugée {holderAnswer.value.correct ? 'correcte' : 'incorrecte'}{' '}
-                  par Linos)
-                </p>
-              )}
-              {configured.value?.control !== 'auto' && (
-                <>
-                  <Validation guesses={t.guesses.filter((g: Data) => !found.value.includes(g.label))} />
-                </>
-              )}
-            </div>
-          )}
-          {submissions.value.length > 0 && (
-            <table>
-              <tbody>
-                {submissions.value.map((s, i) => (
-                  <tr key={i}>
-                    <td>{s.team ?? s.name}</td>
-                    <td>{s.guess}</td>
-                    <td>{s.value}</td>
-                    <td>{s.correct ? 'Correct' : 'Faux'}</td>
-                    <td>{s.points}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-          <button class="primary" onClick={() => conn.send('skip')}>
-            {trackEnded.value ? 'Piste suivante' : 'Passer la piste'}
-          </button>
-        </section>
+          <span class="note">
+            {n} / {t.guesses.length} trouvée{n > 1 ? 's' : ''}
+          </span>
+        </div>
       )}
-      <section class="actions">
-        {state.value === 'in-progress' && <button onClick={() => conn.send('pause')}>Pause</button>}
-        <button onClick={() => conn.send('end-game')}>Terminer la partie</button>
-        <button onClick={() => confirm('Annuler la partie ? Les scores ne seront pas conservés.') && conn.send('abort')}>Annuler la partie</button>
+      <ul class="ct-answers">
+        {t.guesses.map((g: Data) => {
+          const f = found.value.includes(g.label)
+          const by = foundBy.value[g.label]
+          return (
+            <li key={g.label}>
+              <span class={f ? 'good' : 'mu'}>{f ? '✓' : ended ? '–' : '?'}</span>
+              <span class="lab">{g.label}</span>
+              <b class="ct-grow">{answerText(g)}</b>
+              {f ? (
+                <span class="good">{ended ? (by ?? 'trouvé') : `trouvé${by ? ` · ${by}` : ''}`}</span>
+              ) : (
+                <span class="note">{ended ? "personne n'a trouvé" : `à trouver${acceptedText(g)}`}</span>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+    </section>
+  )
+}
+
+// Hand is a player answering: who, for how long, and, with a gamemaster, the verdict.
+function Hand({ t, h }: { t: Data; h: Data }) {
+  const a = holderAnswer.value
+  return (
+    <>
+      <section class="row ct-hand" aria-label="A la main">
+        <div class="col ct-grow ct-tight">
+          <span class="lab ct-hi">A la main · {t.via === 'device' ? 'répond sur son téléphone' : 'répond à voix haute'}</span>
+          <h2 class="d ct-name">{h.name}</h2>
+          {h.team && (
+            <b class="ct-team">
+              <Glyph team={h.team} />
+              {h.team}
+            </b>
+          )}
+        </div>
+        <div class="col ct-tight ct-answer-time">
+          <span class="lab">Temps de réponse</span>
+          <AnswerClock key={holderSince} total={h.answerTime} since={holderSince} />
+        </div>
       </section>
+      {a && (
+        <p class="ct-typed">
+          Réponse tapée : <b>« {a.value} »</b> <span class="note">({a.guess}, jugée {a.correct ? 'correcte' : 'incorrecte'} par Linos)</span>
+        </p>
+      )}
+      {master() && <Validation t={t} name={h.name} />}
     </>
   )
 }
 
 // Validation lets the gamemaster tick what the holder found, then validate it all at once; nothing
 // ticked is a wrong answer. The pack rules decide how an incomplete answer counts.
-function Validation({ guesses }: { guesses: Data[] }) {
-  const send = (labels: string[]) => conn.send('validate', labels.length > 0 ? { correct: true, guesses: labels } : { correct: false })
+function Validation({ t, name }: { t: Data; name: string }) {
+  const guesses = remaining(t)
+  const done = t.guesses.filter((g: Data) => found.value.includes(g.label))
+  const n = checked.value.length
   return (
-    <div class="validation">
-      {guesses.map((g: Data) => (
-        <label key={g.label}>
-          <input
-            type="checkbox"
-            checked={checked.value.includes(g.label)}
-            onChange={(e) =>
-              (checked.value = (e.target as HTMLInputElement).checked ? [...checked.value, g.label] : checked.value.filter((x) => x !== g.label))
-            }
-          />{' '}
-          {g.label} <small>({g.type === 'text' ? (g.answers ?? [])[0] : String(g.answer ?? '')})</small>
-        </label>
-      ))}
-      <button class="primary" onClick={() => send(checked.value)}>
-        Valider {checked.value.length > 0 ? `(${checked.value.length} trouvé${checked.value.length > 1 ? 's' : ''})` : '(rien de trouvé)'}
-      </button>
-      <button class="good" onClick={() => send(guesses.map((g: Data) => g.label))}>
-        Tout bon
-      </button>
-      <button class="bad" onClick={() => send([])}>
-        Mauvaise réponse
-      </button>
-    </div>
+    <section class="col validation" aria-label="Validation">
+      <div class="row ct-between">
+        <h2 class="ct-h2">Qu'a trouvé {name} ?</h2>
+        <span class="note">touchez ce qui est juste, puis validez</span>
+      </div>
+      <div class="ct-checks">
+        {guesses.map((g: Data, i: number) => {
+          const on = checked.value.includes(g.label)
+          return (
+            <button key={g.label} class={on ? 'card ct-check on' : 'card ct-check'} aria-pressed={on} onClick={() => toggle(g.label)}>
+              <span class="ct-box-mark">{on ? '✓' : ''}</span>
+              <span class="col ct-grow ct-tight">
+                <span class="lab">{g.label}</span>
+                <b>{answerText(g)}</b>
+              </span>
+              {i < 9 && <span class="kbd">{i + 1}</span>}
+            </button>
+          )
+        })}
+        {done.map((g: Data) => (
+          <div key={g.label} class="card ct-check ct-off">
+            <span class="good">✓</span>
+            <span class="col ct-grow ct-tight">
+              <span class="lab">{g.label} · déjà trouvé</span>
+              <span>
+                {answerText(g)}
+                {foundBy.value[g.label] && ` · par ${foundBy.value[g.label]}`}
+              </span>
+            </span>
+          </div>
+        ))}
+      </div>
+      <div class="row ct-verdict">
+        <button class="primary" onClick={() => validate(checked.value)}>
+          Valider · {n > 0 ? `${n} trouvé${n > 1 ? 's' : ''}` : 'rien de trouvé'} <span class="kbd">Entrée</span>
+        </button>
+        <button class="ct-yes" onClick={() => validate(guesses.map((g: Data) => g.label))}>
+          ✓ Tout bon <span class="kbd">T</span>
+        </button>
+        <button class="ct-no" onClick={() => validate([])}>
+          ✕ Mauvaise réponse <span class="kbd">M</span>
+        </button>
+      </div>
+      <p class="note">Rien de coché puis Valider = mauvaise réponse. Une réponse incomplète compte élément par élément (règle du pack).</p>
+    </section>
+  )
+}
+
+// Submissions lists the answers typed on the phones in simultaneous mode.
+function Submissions() {
+  if (submissions.value.length === 0) return null
+  return (
+    <section class="col ct-tight" aria-label="Réponses reçues">
+      <div class="row ct-between">
+        <h2 class="ct-h2">Réponses reçues</h2>
+        <span class="note">les points s'affichent sur la TV à la fin de l'extrait</span>
+      </div>
+      <div class="table">
+        <table>
+          <thead>
+            <tr>
+              <th>Heure</th>
+              <th>Joueur</th>
+              <th>Élément</th>
+              <th>Réponse tapée</th>
+              <th>Linos</th>
+              <th style={{ textAlign: 'right' }}>Points</th>
+            </tr>
+          </thead>
+          <tbody>
+            {submissions.value.map((s, i) => (
+              <tr key={i}>
+                <td class="mu">{s.at}</td>
+                <td>
+                  <b>{who(s)}</b>
+                </td>
+                <td>{s.guess}</td>
+                <td>« {s.value} »</td>
+                <td class={s.correct ? 'good' : 'bad'} style={{ fontWeight: 700 }}>
+                  {s.correct ? '✓ Correct' : '✕ Faux'}
+                </td>
+                <td class={s.correct ? 'good' : 'bad'} style={{ textAlign: 'right', fontWeight: 700 }}>
+                  {signed(s.points ?? 0)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  )
+}
+
+// Interlude is the pause between two tracks: the answers, who found them, what comes next, and the gamemaster moves on.
+function Interlude({ t }: { t: Data }) {
+  const next = (t.rounds ?? []).find((r: Data) => r.index === t.index + 1)
+  const last = t.index + 1 >= t.total
+  const seg = segments(t).find((x) => x.current)
+  const gains = Object.entries(scores.value)
+    .map(([k, v]) => [k, v - (before.value[k] ?? 0)] as const)
+    .filter(([, d]) => d !== 0)
+    .sort((a, b) => b[1] - a[1])
+  return (
+    <section class="col interlude">
+      {where(t)[0] && <span class="lab">{where(t)[0]}</span>}
+      <h1 class="d ct-title-l">Fin de la {where(t)[1]}</h1>
+      <AnswerList t={t} ended />
+      {gains.length > 0 && (
+        <div class="row">
+          <span class="lab">Points de la piste</span>
+          {gains.map(([k, d]) => (
+            <span key={k} class={`t ${d > 0 ? 'good' : 'bad'}`}>
+              {k} {signed(d)}
+            </span>
+          ))}
+        </div>
+      )}
+      <Submissions />
+      <div class="col ct-box ct-tight">
+        <span class="lab">Ensuite</span>
+        <span>
+          {last
+            ? 'Les résultats de la partie'
+            : next
+              ? `Manche ${next.round + 1} · ${configured.value?.rounds?.[next.round] ?? ''}`
+              : `Piste ${(seg?.pos ?? t.index + 1) + 1} / ${seg?.n ?? t.total}`}
+        </span>
+      </div>
+      <Foot note="La TV montre les réponses et les points jusqu'à ce que vous passiez à la suite.">
+        <button class="primary ct-go" onClick={() => conn.send('skip')}>
+          {last ? 'Voir les résultats' : 'Piste suivante'} → <span class="kbd">Entrée</span>
+        </button>
+      </Foot>
+    </section>
+  )
+}
+
+// Pick is a team choosing the next theme on its phones; the gamemaster can pass the choice.
+function Pick({ children }: { children: ComponentChildren }) {
+  const pk = pick.value
+  const team = pk.picker.team
+  return (
+    <>
+      <span class="lab">{roundLine()}</span>
+      {children}
+      <section class="col ct-alert">
+        <b class="warn">◷ EN ATTENTE DU CHOIX</b>
+        <h1 class="d ct-title-l">
+          <Glyph team={team} />
+          {unitName(pk.picker)}
+        </h1>
+        <p>
+          {team && pk.chooser ? (
+            <>
+              choisit un thème : c'est <b>{pk.chooser}</b>, capitaine, qui choisit sur son téléphone.
+            </>
+          ) : (
+            `${chooserName(pk)} choisit un thème sur son téléphone.`
+          )}
+        </p>
+      </section>
+      <section class="col ct-tight">
+        <h2 class="lab">Thèmes proposés · {pk.themes.length}</h2>
+        <div class="cards">
+          {pk.themes.map((th: Data) => (
+            <div key={th.id ?? th.name} class="card ct-static">
+              <b>{th.name}</b>
+            </div>
+          ))}
+        </div>
+      </section>
+      <Foot note="si le capitaine ne répond pas ou a quitté la salle">
+        <button onClick={() => conn.send('skip')}>
+          Passer ce choix <span class="kbd">S</span>
+        </button>
+      </Foot>
+    </>
+  )
+}
+
+// Wager is each team betting part of its score, in secret, before the track.
+function Wager({ children }: { children: ComponentChildren }) {
+  const ls: Data[] = wagerRequest.value.limits
+  const placed = ls.filter((l) => l.placed).length
+  return (
+    <>
+      <span class="lab">{roundLine()}</span>
+      {children}
+      <div class="row ct-between">
+        <h1 class="d ct-title-l">Mises</h1>
+        <span>
+          <b class="ct-big">{placed}</b> / {ls.length} ont misé
+        </span>
+      </div>
+      <p class="note">Chaque équipe mise en secret sur son téléphone, jusqu'à son score. La piste démarre quand tout le monde a misé.</p>
+      <ul class="col ct-tight">
+        {ls.map((l) => (
+          <li key={unitName(l)} class={l.placed ? 'row ct-line' : 'row ct-line ct-waiting'}>
+            <Glyph team={l.team} />
+            <b class="ct-grow">{unitName(l)}</b>
+            <span class="note">jusqu'à {l.max}</span>
+            {l.placed ? <span class="t fg">✓ a misé</span> : <span class="t warn">◷ en attente</span>}
+          </li>
+        ))}
+      </ul>
+      <p class="note">Les montants restent secrets jusqu'à la réponse, ici comme sur la TV.</p>
+      <Foot note="si une équipe tarde trop">
+        <button onClick={() => conn.send('skip')}>
+          Passer cette piste <span class="kbd">S</span>
+        </button>
+      </Foot>
+    </>
+  )
+}
+
+// Paused is the gamemaster's pause, or a technical one: what is missing, and how to go on.
+function Paused({ p }: { p: Data }) {
+  const tech = p.reason !== 'control'
+  const teamOf = (name: string) => lobby.value.players.find((x: Data) => x.name === name)?.team
+  return (
+    <>
+      <section class={tech ? 'col ct-alert ct-dashed' : 'col ct-alert'} role="alert">
+        <span class="t warn" style={{ alignSelf: 'flex-start' }}>
+          {tech ? '▲ Pause technique' : '‖ Pause'}
+        </span>
+        <h1 class="d ct-title-l">{tech ? 'La partie attend' : 'Partie en pause'}</h1>
+        <p>Scores et piste en cours sont gardés.{tech && ' Réglez ce qui manque, ou reprenez sans.'}</p>
+      </section>
+      {tech && (
+        <section class="col ct-tight">
+          <h2 class="lab">Ce qui manque</h2>
+          {p.hostMissing && (
+            <div class="row ct-issue">
+              <span class="warn">▲</span>
+              <span class="col ct-grow ct-tight">
+                <b>L'écran de jeu est déconnecté</b>
+                <span class="note">{isLocalPage ? 'rouvrez-le sur la TV' : 'Rouvrez-le sur le PC hôte : il ne peut pas être rouvert depuis ce téléphone.'}</span>
+              </span>
+              {isLocalPage && <button onClick={openHost}>Ouvrir l'écran de jeu</button>}
+            </div>
+          )}
+          {p.missingPlayers.map((name: string) => (
+            <div key={name} class="row ct-issue">
+              <span class="warn">▲</span>
+              <span class="col ct-grow ct-tight">
+                <b>{name} est déconnecté</b>
+                {teamOf(name) && <span class="note">{teamOf(name)}</span>}
+              </span>
+              <button onClick={() => conn.send('reconnect-invite', { name })}>Reconnecter</button>
+              <button class="ghost mu" onClick={() => conn.send('kick', { name })}>
+                Exclure
+              </button>
+            </div>
+          ))}
+          {p.missingPlayers.length > 0 && (
+            <p class="note">« Reconnecter » affiche un QR code personnel : le joueur le scanne et retrouve sa place et ses points.</p>
+          )}
+        </section>
+      )}
+      <Foot note={tech && p.hostMissing ? 'Sans écran de jeu, la musique ne joue pas.' : undefined}>
+        <button class="primary ct-go" onClick={() => conn.send('resume')}>
+          {tech ? 'Reprendre sans les absents' : 'Reprendre'} <span class="kbd">Entrée</span>
+        </button>
+      </Foot>
+    </>
   )
 }

@@ -176,6 +176,11 @@ func TestJokersAndWagers(t *testing.T) {
 	bob := newPlayer(t, r, "bob")
 	ctrl, host := launch(t, r, obj{"pack": "basic"}, alice, bob)
 	expect(t, host, "track-start", nil)
+	var start struct{ Rounds []struct{ Index, Round int } }
+	expect(t, ctrl, "track-start", &start)
+	if len(start.Rounds) != 2 || start.Rounds[1].Index != 1 || start.Rounds[1].Round != 1 {
+		t.Fatalf("rounds = %+v, want Tubes at 0 and Finale at 1", start.Rounds)
+	}
 
 	anon := join(r, RolePlayer, nil)
 	expect(t, anon, "welcome", nil)
@@ -422,7 +427,7 @@ func TestCaptainPicks(t *testing.T) {
 		t.Fatalf("lobby = %+v, want bea, first remaining by name, captain of ateam", lobby)
 	}
 
-	ctrl, _ := launch(t, r, obj{"pack": "basic"}, alice, bea, dave, carol)
+	ctrl, _ := launch(t, r, obj{"pack": "basic", "pauseOnLeave": true}, alice, bea, dave, carol)
 	var pick struct {
 		Picker  unitMsg `json:"picker"`
 		Chooser string  `json:"chooser"`

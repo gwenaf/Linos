@@ -344,6 +344,16 @@ func (r *Room) trackPayload(role string) map[string]any {
 	host["hints"] = t.Hints
 	control := maps.Clone(host)
 	control["guesses"] = t.Guesses
+	// Where each round begins in the playlist, for the gamemaster's progress bar; it moves as themes add tracks.
+	starts := []map[string]int{}
+	prev := -1
+	for i, it := range r.playlist {
+		if it.round >= 0 && it.round != prev {
+			starts = append(starts, map[string]int{"index": i, "round": it.round})
+		}
+		prev = it.round
+	}
+	control["rounds"] = starts
 
 	switch role {
 	case RoleHost:

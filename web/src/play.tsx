@@ -1,6 +1,7 @@
-import { effect, signal } from '@preact/signals'
+import { computed, effect, signal } from '@preact/signals'
+import { useState } from 'preact/hooks'
 import { connect, store, type Data } from './ws'
-import { Answers, Banner, Results, chooserName, scoreKey, scoreTable, unitName } from './ui'
+import { Answers, Banner, Glyph, Results, TimeBar, chooserName, scoreKey, scoreTable, setTeams, unitName } from './ui'
 
 const TOKEN = 'linos-player'
 // A reconnection invite (QR code shown by control) replaces a lost token, once.
@@ -17,6 +18,8 @@ const holder = signal<Data>(null)
 const canBuzz = signal(false)
 const paused = signal(false)
 const feedback = signal('')
+// result is this phone's last answer, shown big: found and the points, or missed.
+const result = signal<Data>(null)
 const scores = signal<Record<string, number>>({})
 const results = signal<Data>(null)
 const kicked = signal(false)
@@ -25,8 +28,9 @@ const kicked = signal(false)
 const live = signal(false)
 const done = signal<string[]>([])
 const sent = signal(false)
-let liveSince = 0
 const tick = signal(0)
+// Track time until which this phone's team may not buzz after a wrong answer.
+const lockedUntil = signal(0)
 // Round features: theme pick, wagers, jokers, eliminations, tiebreak and the last round notice.
 const pick = signal<Data>(null)
 const wagerRequest = signal<Data>(null)
@@ -37,7 +41,21 @@ const eliminated = signal<string[]>([])
 const tiebreak = signal<string[] | null>(null)
 const notice = signal('')
 const myUnit = () => lobby.value.players.find((p: Data) => p.name === me.value)?.team || me.value
-setInterval(() => tick.value++, 500)
+setInterval(() => tick.value++, 250)
+
+// Track clock, as on the TV: it stops during pauses and while a player answers, so the countdown,
+// the lockout and the choices shown after a delay follow the server's clock.
+let clockBase = 0
+let clockSince: number | null = null
+const clockNow = () => clockBase + (clockSince === null ? 0 : (performance.now() - clockSince) / 1000)
+const clockRunning = computed(() => live.value && !paused.value && !(holder.value && track.value?.pauseOnBuzz !== false))
+effect(() => {
+  if (clockRunning.value && clockSince === null) clockSince = performance.now()
+  if (!clockRunning.value && clockSince !== null) {
+    clockBase = clockNow()
+    clockSince = null
+  }
+})
 
 conn.on('welcome', (d) => {
   store(TOKEN, d.token)
@@ -47,6 +65,7 @@ conn.on('welcome', (d) => {
   state.value = d.state
 })
 conn.on('state', (d) => {
+  setTeams(d.lobby.teams)
   state.value = d.state
   lobby.value = d.lobby
   track.value = d.track ?? null
@@ -56,7 +75,6 @@ conn.on('state', (d) => {
   paused.value = !!d.paused
   scores.value = scoreTable(d.scores)
   live.value = d.trackState === 'live'
-  liveSince = performance.now() - (d.elapsed ?? 0) * 1000
   done.value = (d.track?.mode === 'simultaneous' ? d.answered : d.found) ?? []
   sent.value = !!d.holder && !d.canAnswer
   pick.value = d.pick ?? null
@@ -66,6 +84,9 @@ conn.on('state', (d) => {
   doubled.value = !!d.doubled
   eliminated.value = (d.eliminated ?? []).map(unitName)
   tiebreak.value = d.tiebreak?.map(unitName) ?? null
+  // Set after the signals: the clock effect may already have run with the previous base.
+  clockBase = d.elapsed ?? 0
+  clockSince = clockRunning.value ? performance.now() : null
 })
 conn.on('theme-pick-request', (d) => {
   pick.value = d
@@ -91,6 +112,7 @@ conn.on('eliminated', (d) => (eliminated.value = [...eliminated.value, ...d.unit
 conn.on('tiebreak', (d) => (tiebreak.value = d.units.map(unitName)))
 conn.on('round-end', (d) => (notice.value = `Fin de la manche ${d.name}`))
 conn.on('lobby-update', (d) => {
+  setTeams(d.teams)
   lobby.value = d
   if (d.state === 'lobby' || d.state === 'ready') state.value = d.state
   if (pendingName.value && d.players.some((p: Data) => p.name === pendingName.value)) {
@@ -146,42 +168,45 @@ conn.on('track-start', (d) => {
   holder.value = null
   canBuzz.value = false
   feedback.value = ''
+  result.value = null
   live.value = false
   done.value = []
   sent.value = false
+  lockedUntil.value = 0
   pick.value = null
   wagerRequest.value = null
+  clockBase = 0
+  clockSince = null
 })
-conn.on('timer-start', () => {
-  live.value = true
-  liveSince = performance.now()
-})
+conn.on('timer-start', () => (live.value = true))
 conn.on('buzz-available', () => (canBuzz.value = true))
 conn.on('buzz-blocked', () => (canBuzz.value = false))
 conn.on('buzz-accepted', (d) => {
   holder.value = d
   canBuzz.value = false
   sent.value = false
+  result.value = null
   if (d.name === me.value) navigator.vibrate?.(300)
 })
 conn.on('answer-result', (d) => {
   holder.value = null
   const simultaneous = track.value?.mode === 'simultaneous'
+  const found: string[] = d.guesses?.length ? d.guesses : [d.guess]
   // A gamemaster may validate several guesses at once.
-  if (d.correct || (simultaneous && d.final)) done.value = [...done.value, ...(d.guesses?.length ? d.guesses : [d.guess])]
+  if (d.correct || (simultaneous && d.final)) done.value = [...done.value, ...found]
   const myTeam = lobby.value.players.find((p: Data) => p.name === me.value)?.team
   if (d.name !== me.value && simultaneous && myTeam && d.team === myTeam) {
     feedback.value = `${d.name} a répondu pour l'équipe : ${d.correct ? `bon ! +${d.points}` : 'raté'}`
     return
   }
   if (d.name !== me.value) return
-  if (d.correct) feedback.value = `Bravo ! +${d.points}`
-  else feedback.value = d.remaining > 0 ? `Raté… encore ${d.remaining} essai(s)` : 'Raté…'
+  feedback.value = ''
+  result.value = { ...d, found }
 })
 conn.on('lockout', (d) => {
   if (unitName(d) !== myUnit()) return
   canBuzz.value = false
-  feedback.value = `Bloqué ${d.duration} s après cette erreur`
+  lockedUntil.value = clockNow() + d.duration
 })
 conn.on('track-end', (d) => {
   ended.value = d
@@ -212,7 +237,8 @@ export default function Play() {
   if (kicked.value) {
     return (
       <main class="play">
-        <p>Vous avez été exclu de la partie.</p>
+        <h1 class="d">Exclu</h1>
+        <p class="lead">Vous avez été exclu de la partie.</p>
       </main>
     )
   }
@@ -229,6 +255,25 @@ export default function Play() {
   )
 }
 
+// Header shows who this phone plays for, its points and rank, on every screen of a game.
+function Header() {
+  const mine = lobby.value.players.find((p: Data) => p.name === me.value)
+  const unit = myUnit()
+  const score = scores.value[unit] ?? 0
+  const rank = Object.values(scores.value).filter((s) => s > score).length + 1
+  return (
+    <header class="phh">
+      <span>
+        <Glyph team={mine?.team} />
+        {mine?.team ? `${mine.team} · ${me.value}` : me.value}
+      </span>
+      <span>
+        {score} pts{Object.keys(scores.value).length > 1 && ` · ${rank}${rank === 1 ? 'er' : 'e'}`}
+      </span>
+    </header>
+  )
+}
+
 function Identify() {
   const submit = (e: Event) => {
     e.preventDefault()
@@ -239,29 +284,35 @@ function Identify() {
   return (
     <form onSubmit={submit}>
       <Banner />
-      <label>
+      <h1 class="d">Bienvenue</h1>
+      <label class="lead">
         Votre pseudo
         <input name="name" maxLength={32} required autoFocus />
       </label>
-      <button class="primary">Rejoindre</button>
+      <button class="big primary">Rejoindre</button>
     </form>
   )
 }
 
 function Lobby() {
   const mine = lobby.value.players.find((p: Data) => p.name === me.value)
+  const mates: Data[] = lobby.value.players.filter((p: Data) => (mine?.team ? p.team === mine.team : p.name === me.value))
+  const connected: Data[] = lobby.value.players.filter((p: Data) => p.connected)
   const joinTeam = (e: Event) => {
     e.preventDefault()
     conn.send('join-team', { team: new FormData(e.target as HTMLFormElement).get('team') })
   }
   return (
     <>
+      <Header />
       {results.value && <Results data={results.value} />}
-      <h1>{me.value}</h1>
+      <h1 class="d">Ça va commencer</h1>
+      <p class="lead">Regardez le grand écran. Le maître du jeu lance dès que tout le monde est prêt.</p>
       {lobby.value.teams.length > 0 && (
         <div class="team-choice">
           {lobby.value.teams.map((t: string) => (
             <button key={t} class={mine?.team === t ? 'selected' : ''} onClick={() => conn.send('join-team', { team: t })}>
+              <Glyph team={t} />
               {t}
             </button>
           ))}
@@ -274,103 +325,190 @@ function Lobby() {
         </form>
       )}
       {mine?.team && (
-        <p>
-          <small>
-            {mine.captain
-              ? 'Vous êtes capitaine : vous choisirez les thèmes pour votre équipe.'
-              : `Capitaine : ${lobby.value.players.find((p: Data) => p.team === mine.team && p.captain)?.name ?? '—'}, qui choisit les thèmes.`}
-          </small>
-        </p>
+        <>
+          <ul class="mates">
+            {mates.map((p) => (
+              <li key={p.name}>
+                {p.name === me.value ? <b>{p.name} (vous)</b> : <span>{p.name}</span>}
+                {p.ready ? <span class="good">✓ prêt</span> : <span class="muted">… pas prêt</span>}
+              </li>
+            ))}
+          </ul>
+          <p class="lead">
+            <small>
+              {mine.captain
+                ? 'Vous êtes capitaine : vous choisirez les thèmes pour votre équipe.'
+                : `Capitaine : ${lobby.value.players.find((p: Data) => p.team === mine.team && p.captain)?.name ?? '—'}, qui choisit les thèmes.`}
+            </small>
+          </p>
+        </>
       )}
-      <button class={mine?.ready ? 'ready primary' : 'primary'} onClick={() => conn.send('ready', { ready: !mine?.ready })}>
-        {mine?.ready ? 'Prêt ! (annuler)' : 'Je suis prêt'}
-      </button>
-      <p>
-        {lobby.value.players.filter((p: Data) => p.connected && p.ready).length} / {lobby.value.players.filter((p: Data) => p.connected).length} joueurs prêts
+      <p class="lead">
+        {connected.filter((p) => p.ready).length} / {connected.length} joueurs prêts
       </p>
+      <button class={mine?.ready ? 'big ok ready' : 'big primary'} aria-pressed={!!mine?.ready} onClick={() => conn.send('ready', { ready: !mine?.ready })}>
+        {mine?.ready ? 'Prêt ✓' : 'Je suis prêt'}
+      </button>
+      {mine?.ready && <p class="lead">Touchez pour annuler.</p>}
     </>
   )
 }
 
+// The whole screen says whether to speak: green when your team has the hand, red when another one does.
+effect(() => {
+  const h = holder.value
+  const team = lobby.value.players.find((p: Data) => p.name === me.value)?.team
+  document.body.dataset.turn = !h ? '' : h.name === me.value || (team && h.team === team) ? 'go' : 'wait'
+})
+
 function Game() {
+  void tick.value // the countdown and the lockout redraw
   const t = track.value
   const mine = lobby.value.players.find((p: Data) => p.name === me.value)
-  const score = scores.value[mine?.team || me.value] ?? 0
   const mineHolds = holder.value?.name === me.value
   const simultaneous = t?.mode === 'simultaneous'
   const unitLabel = myUnit()
-  const out = eliminated.value.includes(unitLabel) || (tiebreak.value !== null && !tiebreak.value.includes(unitLabel))
+  const isOut = eliminated.value.includes(unitLabel)
+  const out = isOut || (tiebreak.value !== null && !tiebreak.value.includes(unitLabel))
   const canAnswer = !out && t && live.value && !paused.value && t.via === 'device' && (simultaneous || (mineHolds && !sent.value))
   const beforeTrack = !!pick.value || !!wagerRequest.value || (t && !live.value && !ended.value)
   const myLimit = wagerRequest.value?.limits.find((l: Data) => unitName(l) === unitLabel)
+  const played = clockNow()
+  const locked = lockedUntil.value - played
   return (
     <>
-      <header class="track">
-        <span>{unitLabel}</span>
-        <strong>{score} pts</strong>
-      </header>
-      {paused.value && <p class="banner">Pause</p>}
-      {notice.value && <p>{notice.value}</p>}
-      {eliminated.value.includes(unitLabel) && <p class="banner">Éliminé : vous suivez la suite de la partie.</p>}
-      {tiebreak.value && <p class="holder">Mort subite : {tiebreak.value.join(' contre ')}</p>}
+      <Header />
+      {paused.value && <h1 class="d">Pause</h1>}
+      {notice.value && <p class="lead">{notice.value}</p>}
+      {tiebreak.value && <p class="banner">Mort subite : {tiebreak.value.join(' contre ')}</p>}
+      {out && (
+        <>
+          <p class="tag bad">✘ {isOut ? 'Éliminés' : 'Hors du départage'}</p>
+          <h1 class="d">Vous êtes spectateurs</h1>
+          <p class="lead">Restez, le meilleur reste à venir : suivez sur le grand écran.</p>
+          <ul class="live-scores">
+            {Object.entries(scores.value)
+              .sort((a, b) => b[1] - a[1])
+              .map(([u, s]) => (
+                <li key={u}>
+                  <span>
+                    <Glyph team={lobby.value.teams.includes(u) ? u : null} />
+                    {u}
+                  </span>
+                  <b>{s}</b>
+                </li>
+              ))}
+          </ul>
+        </>
+      )}
       {pick.value &&
         (pick.value.chooser === me.value ? (
-          <div>
-            <p class="holder">Choisissez un thème</p>
+          <div class="choices">
+            <h1 class="d">Choisissez le thème</h1>
             {pick.value.themes.map((th: Data) => (
-              <button key={th.id} class="primary" onClick={() => conn.send('pick-theme', { theme: th.id })}>
+              <button key={th.id} onClick={() => conn.send('pick-theme', { theme: th.id })}>
                 {th.name}
               </button>
             ))}
           </div>
         ) : (
-          <p>
-            {unitName(pick.value.picker) === unitLabel && pick.value.picker.team
-              ? `${pick.value.chooser} choisit le thème pour votre équipe…`
-              : `${chooserName(pick.value)} choisit le thème…`}
-          </p>
+          <div>
+            <h1 class="d">Choix du thème</h1>
+            <p class="lead">
+              {unitName(pick.value.picker) === unitLabel && pick.value.picker.team
+                ? `${pick.value.chooser} choisit le thème pour votre équipe…`
+                : `${chooserName(pick.value)} choisit le thème…`}
+            </p>
+            <ul class="themes">
+              {pick.value.themes.map((th: Data) => (
+                <li key={th.id}>{th.name}</li>
+              ))}
+            </ul>
+          </div>
         ))}
-      {myLimit && !wagered.value && (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault()
-            conn.send('wager', { amount: Number(new FormData(e.target as HTMLFormElement).get('amount')) })
-          }}
-        >
-          <p class="holder">Misez entre 0 et {myLimit.max} points</p>
-          <input name="amount" type="number" min={0} max={myLimit.max} required inputMode="numeric" />
-          <button class="primary">Miser</button>
-        </form>
+      {myLimit && !wagered.value && <Wager max={myLimit.max} />}
+      {wagerRequest.value && wagered.value && (
+        <>
+          <h1 class="d">Mise enregistrée</h1>
+          <p class="lead">En attente des autres équipes.</p>
+        </>
       )}
-      {wagerRequest.value && wagered.value && <p>Mise enregistrée, en attente des autres.</p>}
       {!out && beforeTrack && jokers.value > 0 && !doubled.value && (
-        <button onClick={() => conn.send('use-joker', { type: 'double' })}>Joker : points doublés ({jokers.value})</button>
+        <button class="big" onClick={() => conn.send('use-joker', { type: 'double' })}>
+          ×2 Joker : points doublés ({jokers.value})
+        </button>
       )}
-      {doubled.value && <p>Joker joué : vos points sont doublés sur cette piste.</p>}
+      {doubled.value && <p class="tag">×2 Joker joué : points doublés sur cette piste</p>}
       {t && (
-        <p>
-          Piste {t.index + 1} / {t.total} — à deviner : {t.guesses.map((g: Data) => g.label).join(', ')}
-        </p>
+        <>
+          <p class="trackline">
+            <span>
+              Piste {t.index + 1} / {t.total}
+            </span>
+            {live.value && (
+              <span>
+                <b>{Math.max(0, Math.ceil(t.duration - played))}</b> s
+              </span>
+            )}
+          </p>
+          {live.value && <TimeBar left={t.duration - played} total={t.duration} />}
+          <p class="to-find-line">À trouver : {t.guesses.map((g: Data) => g.label).join(' · ')}</p>
+        </>
       )}
       {t?.via !== 'device' &&
         t?.guesses
           .filter((g: Data) => g.choices)
-        .map((g: Data) => (
-          <p key={g.label}>
-            {g.label} : {g.choices.join(' · ')}
-          </p>
-        ))}
+          .map((g: Data) => (
+            <p key={g.label} class="lead">
+              {g.label} : {g.choices.join(' · ')}
+            </p>
+          ))}
       {holder.value && (
-        <p class="holder">
-          {mineHolds ? (t?.via === 'device' ? 'À vous ! Répondez ci-dessous.' : 'À vous ! Répondez à voix haute.') : `${holder.value.name} a la main`}
-        </p>
+        <div class="turn">
+          {mineHolds ? (
+            <>
+              <h1 class="d">À vous !</h1>
+              <p>{t?.via === 'device' ? 'Répondez ci-dessous.' : 'Répondez à voix haute.'}</p>
+            </>
+          ) : mine?.team && holder.value.team === mine.team ? (
+            <>
+              <h1 class="d">Votre équipe</h1>
+              <p>{holder.value.name} a la main.</p>
+            </>
+          ) : (
+            <>
+              <h1 class="d">Stop</h1>
+              <p>
+                {holder.value.name}
+                {holder.value.team && ` (${holder.value.team})`} a la main.
+              </p>
+            </>
+          )}
+        </div>
       )}
+      {result.value && <Result d={result.value} />}
       {feedback.value && <p class="feedback">{feedback.value}</p>}
-      {canAnswer && <AnswerForm />}
-      {simultaneous && live.value && !canAnswer && <p>Réponses envoyées, en attente de la fin de la piste.</p>}
-      {!simultaneous && !out && (
-        <button class="buzz" disabled={!canBuzz.value} onPointerDown={() => conn.send('buzz')}>
-          BUZZ
+      {canAnswer && <AnswerForm played={played} />}
+      {simultaneous && live.value && !canAnswer && !out && <p class="lead">Réponses envoyées, en attente de la fin de la piste.</p>}
+      {!simultaneous && !out && !holder.value && (
+        <button class="buzz d" disabled={!canBuzz.value} onPointerDown={() => conn.send('buzz')}>
+          {canBuzz.value ? (
+            <>
+              Buzz
+              <small>Touchez n'importe où</small>
+            </>
+          ) : locked > 0 && live.value ? (
+            <>
+              Bloqué
+              <span class="count">{Math.ceil(locked)} s</span>
+              <small>Mauvaise réponse de votre équipe. Le buzz revient tout seul.</small>
+            </>
+          ) : (
+            <>
+              Buzz
+              <small>{paused.value ? 'Partie en pause' : live.value ? 'Buzz fermé' : ended.value ? 'Piste terminée' : 'Attendez l’extrait'}</small>
+            </>
+          )}
         </button>
       )}
       {ended.value && <Answers guesses={ended.value.guesses} />}
@@ -378,11 +516,62 @@ function Game() {
   )
 }
 
-function AnswerForm() {
+// Result shows this phone's answer, found or missed, with the points.
+function Result({ d }: { d: Data }) {
+  return (
+    <div class={d.correct ? 'result yes' : 'result no'}>
+      <span class="d">{d.correct ? 'Trouvé' : 'Raté'}</span>
+      {d.points !== 0 && <span class="d"> {d.points > 0 ? `+${d.points}` : d.points}</span>}
+      <p>{d.correct ? d.found.join(' · ') : d.remaining > 0 ? `Encore ${d.remaining} essai(s)` : 'Plus d’essai sur cet élément'}</p>
+    </div>
+  )
+}
+
+// Wager picks a stake with big buttons: −, +, nothing, half, all.
+function Wager({ max }: { max: number }) {
+  const [amount, setAmount] = useState(0)
+  const set = (n: number) => setAmount(Math.max(0, Math.min(max, Math.round(n))))
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault()
+        conn.send('wager', { amount })
+      }}
+    >
+      <h1 class="d">Votre mise</h1>
+      <p class="lead">
+        <span class="good">Juste : + la mise</span> · <span class="bad">Raté : − la mise</span>
+      </p>
+      <label class="lead" for="stake">
+        Points misés, de 0 à {max}
+      </label>
+      <div class="stake">
+        <button type="button" aria-label="Moins 1" onClick={() => set(amount - 1)}>
+          −
+        </button>
+        <input id="stake" type="number" min={0} max={max} value={amount} inputMode="numeric" onInput={(e) => set(Number((e.target as HTMLInputElement).value))} />
+        <button type="button" aria-label="Plus 1" onClick={() => set(amount + 1)}>
+          +
+        </button>
+      </div>
+      <div class="stake-quick">
+        <button type="button" onClick={() => set(0)}>
+          Rien · 0
+        </button>
+        <button type="button" onClick={() => set(max / 2)}>
+          Moitié · {Math.round(max / 2)}
+        </button>
+        <button type="button" onClick={() => set(max)}>
+          Tout · {max}
+        </button>
+      </div>
+      <button class="big primary">Miser {amount}</button>
+    </form>
+  )
+}
+
+function AnswerForm({ played }: { played: number }) {
   const t = track.value
-  void tick.value // re-render so choices appear at choicesAt
-  // ponytail: choicesAt counts from timer-start without pauses; good enough for showing buttons.
-  const played = (performance.now() - liveSince) / 1000
   const guesses = t.guesses.filter((g: Data) => !done.value.includes(g.label))
   const submit = (guess: string, value: string) => {
     conn.send('answer', { guess, value })
@@ -406,11 +595,13 @@ function AnswerForm() {
               <button class="primary">Valider</button>
             </>
           ) : played >= (g.choicesAt ?? 0) ? (
-            g.choices.map((c: string) => (
-              <button type="button" key={c} onClick={() => submit(g.label, c)}>
-                {c}
-              </button>
-            ))
+            <div class="choices">
+              {g.choices.map((c: string) => (
+                <button type="button" key={c} onClick={() => submit(g.label, c)}>
+                  {c}
+                </button>
+              ))}
+            </div>
           ) : (
             <small>Choix dans {Math.ceil(g.choicesAt - played)} s</small>
           )}

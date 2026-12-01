@@ -239,7 +239,7 @@ func TestUnnamedPlayersAreForgotten(t *testing.T) {
 func TestLateJoinerLeavingDoesNotPause(t *testing.T) {
 	r := newRoom(t, nil)
 	alice := newPlayer(t, r, "alice")
-	ctrl, _ := startGame(t, r, alice)
+	ctrl, _ := startGameWith(t, r, obj{"pack": "basic", "pauseOnLeave": true}, alice)
 	late, token := newPlayerWithToken(t, r, "mallory")
 	r.Disconnect(late.Client)
 	expectNo(t, r, ctrl, "game-paused")
@@ -248,7 +248,7 @@ func TestLateJoinerLeavingDoesNotPause(t *testing.T) {
 	expect(t, ctrl, "game-end", nil)
 	late = join(r, RolePlayer, map[string]string{"token": token})
 	expect(t, late, "welcome", nil)
-	startGame(t, r, alice, late)
+	startGameWith(t, r, obj{"pack": "basic", "pauseOnLeave": true}, alice, late)
 	r.Disconnect(late.Client)
 	var paused gamePaused
 	expect(t, ctrl, "game-paused", &paused)
