@@ -3358,3 +3358,81 @@ body[data-turn='wait'] {
   font-weight: 400;
   color: var(--muted);
 }
+
+/* Control: a score correction opens under its row. */
+.desk .ct-scores li {
+  flex-wrap: wrap;
+}
+
+.desk .ct-adjust {
+  flex: 1 1 100%;
+  gap: 6px;
+  padding-bottom: 6px;
+}
+
+.desk .ct-adjust input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Control lobby on a wide screen: the code on the left, the players right under the pack and the
+   teams, in view without scrolling. */
+@media (min-width: 1000px) {
+  .desk .ct-lobby {
+    display: grid;
+    grid-template-columns: 320px minmax(0, 1fr) minmax(0, 1fr);
+    align-content: start;
+  }
+
+  .desk .ct-join {
+    grid-row: span 2;
+  }
+
+  .desk .ct-pack {
+    max-width: none;
+  }
+
+  .desk .ct-lobby > .ct-full {
+    grid-column: 2 / -1;
+  }
+
+  .desk .ct-lobby > .ct-full:first-child {
+    grid-column: 1 / -1;
+  }
+}
+
+/* Control on a phone: the holder's box stacks, the verdict stays in reach at the bottom. */
+@media (max-width: 700px) {
+  .desk .ct-hand {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+    padding: 14px 16px;
+  }
+
+  .desk .ct-answer-time {
+    flex: none;
+    align-self: stretch;
+  }
+
+  .desk .ct-verdict {
+    position: sticky;
+    bottom: 0;
+    padding-block: 8px;
+    background: var(--bg);
+  }
+
+  .desk .ct-verdict button {
+    flex: 1 1 40%;
+    min-width: 0;
+    min-height: 48px;
+  }
+
+  .desk .ct-verdict button.primary {
+    flex-basis: 100%;
+  }
+
+  .desk .ct-verdict .kbd {
+    display: none;
+  }
+}
