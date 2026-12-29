@@ -12,6 +12,9 @@ import (
 // buzzWindow covers the Wi-Fi jitter between phones: buzzes inside it tie, and the TV draws the winner among them.
 const buzzWindow = 150 * time.Millisecond
 
+// tieDraw is how long the TV spins among tied buzzers; the answer time starts once it lands.
+const tieDraw = 2500 * time.Millisecond
+
 func (r *Room) buzz(c *Client, at time.Time) {
 	p := c.player
 	if p.name == "" {
@@ -70,6 +73,11 @@ func (r *Room) closeBuzzWindow() {
 
 	accepted := r.holderPayload()
 	accepted["candidates"] = tied
+	var draw time.Duration
+	if len(tied) > 1 {
+		draw = tieDraw
+		accepted["draw"] = draw.Seconds()
+	}
 	r.broadcast(NewMessage("buzz-accepted", accepted))
 	blocked := NewMessage("buzz-blocked", nil)
 	for _, p := range r.players {
@@ -77,17 +85,18 @@ func (r *Room) closeBuzzWindow() {
 			r.send(p.client, blocked)
 		}
 	}
-	r.armAnswerTimer()
+	r.armAnswerTimer(draw)
 }
 
 // armAnswerTimer ends the holder's answer once the time is up, only in auto control:
 // a gamemaster keeps the hand on the flow and settles the answer with validate.
-func (r *Room) armAnswerTimer() {
+// draw is the tie draw shown first, which does not eat the answer time.
+func (r *Room) armAnswerTimer(draw time.Duration) {
 	if r.loaded.Load().control != "auto" {
 		return
 	}
 	turn := r.turn
-	time.AfterFunc(r.rules.answerTime, func() { r.events <- event{kind: evAnswerTimeout, turn: turn} })
+	time.AfterFunc(draw+r.rules.answerTime, func() { r.events <- event{kind: evAnswerTimeout, turn: turn} })
 }
 
 func (r *Room) validate(c *Client, m Message) {

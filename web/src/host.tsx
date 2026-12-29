@@ -79,6 +79,7 @@ conn.on('state', (d) => {
   scores.value = scoreTable(d.scores)
   paused.value = !!d.paused
   holder.value = d.holder ?? null
+  holderSince = performance.now()
   ended.value = d.trackEnd ?? null
   live.value = d.trackState === 'live' || d.trackState === 'ended'
   startedBefore = live.value ? d.track.index : -1
@@ -160,11 +161,13 @@ conn.on('answered', (d) => {
 conn.on('timer-start', () => (live.value = true))
 conn.on('buzz-accepted', (d) => {
   holder.value = d
-  holderSince = performance.now()
+  // A tie is drawn first (d.draw seconds): the answer countdown starts once the winner is named.
+  const draw = (d.draw ?? 0) * 1000
+  holderSince = performance.now() + draw
   verdict.value = null
   clearTimeout(drawTimer)
-  drawing.value = d.candidates?.length > 1 ? d.candidates : null
-  drawTimer = setTimeout(() => (drawing.value = null), 1500)
+  drawing.value = draw ? d.candidates : null
+  drawTimer = setTimeout(() => (drawing.value = null), draw)
 })
 // The gamemaster's verdict (or the automatic one) stays on screen a few seconds.
 let verdictTimer: ReturnType<typeof setTimeout> | undefined
@@ -186,7 +189,11 @@ conn.on('track-end', (d) => {
   holder.value = null
 })
 conn.on('game-paused', () => (paused.value = true))
-conn.on('game-resumed', () => (paused.value = false))
+conn.on('game-resumed', () => {
+  // The server gives the holder a full answer time again after a pause.
+  holderSince = performance.now()
+  paused.value = false
+})
 conn.on('score-update', (d) => (scores.value = { ...scores.value, [scoreKey(d)]: d.score }))
 conn.on('game-end', (d) => {
   results.value = d
@@ -488,13 +495,13 @@ function Verdict({ d }: { d: Data }) {
 }
 
 // Roulette spins a strip of the tied names and lands on the winner, the holder.
-function Roulette({ names, winner }: { names: string[]; winner: string }) {
+function Roulette({ names, winner, seconds }: { names: string[]; winner: string; seconds: number }) {
   const strip = [...Array.from({ length: 12 }, (_, i) => names[i % names.length]), winner]
   return (
     <div class="roulette">
       <p>{names.length} buzz en même temps : Linos tire au sort…</p>
       <div class="window">
-        <ul class="strip d" style={{ '--rows': strip.length }}>
+        <ul class="strip d" style={{ '--rows': strip.length, '--spin': `${seconds}s` }}>
           {strip.map((n, i) => (
             <li key={i}>{n}</li>
           ))}
@@ -588,7 +595,7 @@ function TrackView() {
         middle={drawing.value ? <span class="tag fill-warn">Égalité de buzz</span> : roundLabel()}
         right={`Piste ${t.index + 1} / ${t.total}`}
       />
-      {holder.value && drawing.value && <Roulette key={holderSince} names={drawing.value} winner={holder.value.name} />}
+      {holder.value && drawing.value && <Roulette key={holderSince} names={drawing.value} winner={holder.value.name} seconds={holder.value.draw} />}
       {holder.value && !drawing.value && (
         <div class="hand">
           <p class="d">{holder.value.name}</p>

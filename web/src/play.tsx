@@ -1,7 +1,7 @@
 import { computed, effect, signal } from '@preact/signals'
 import { useState } from 'preact/hooks'
 import { connect, store, type Data } from './ws'
-import { Answers, Banner, Glyph, Results, TimeBar, chooserName, scoreKey, scoreTable, setTeams, unitName } from './ui'
+import { AnswerClock, Answers, Banner, Glyph, Results, TimeBar, chooserName, scoreKey, scoreTable, setTeams, unitName } from './ui'
 
 const TOKEN = 'linos-player'
 // A reconnection invite (QR code shown by control) replaces a lost token, once.
@@ -16,6 +16,12 @@ const track = signal<Data>(null)
 const ended = signal<Data>(null)
 const holder = signal<Data>(null)
 const canBuzz = signal(false)
+// drawing holds the winner's name while the TV spins a tie; holderSince starts the answer countdown,
+// shown to the holder in auto control, where the time is enforced.
+const drawing = signal(false)
+const auto = signal(false)
+let holderSince = 0
+let drawTimer: ReturnType<typeof setTimeout> | undefined
 const paused = signal(false)
 const feedback = signal('')
 // result is this phone's last answer, shown big: found and the points, or missed.
@@ -71,6 +77,9 @@ conn.on('state', (d) => {
   track.value = d.track ?? null
   ended.value = d.trackEnd ?? null
   holder.value = d.holder ?? null
+  holderSince = performance.now()
+  drawing.value = false
+  auto.value = d.configured?.control === 'auto'
   canBuzz.value = !!d.canBuzz
   paused.value = !!d.paused
   scores.value = scoreTable(d.scores)
@@ -186,7 +195,15 @@ conn.on('buzz-accepted', (d) => {
   canBuzz.value = false
   sent.value = false
   result.value = null
-  if (d.name === me.value) navigator.vibrate?.(300)
+  const draw = (d.draw ?? 0) * 1000
+  holderSince = performance.now() + draw
+  clearTimeout(drawTimer)
+  drawing.value = draw > 0
+  drawTimer = setTimeout(() => {
+    drawing.value = false
+    // The answer may be settled before the spin ends.
+    if (holder.value === d && d.name === me.value) navigator.vibrate?.(300)
+  }, draw)
 })
 conn.on('answer-result', (d) => {
   holder.value = null
@@ -219,7 +236,12 @@ conn.on('game-paused', () => {
   paused.value = true
   canBuzz.value = false
 })
-conn.on('game-resumed', () => (paused.value = false))
+conn.on('game-resumed', () => {
+  // The server gives the holder a full answer time again after a pause.
+  holderSince = performance.now()
+  paused.value = false
+})
+conn.on('configured', (d) => (auto.value = d.control === 'auto'))
 conn.on('score-update', (d) => (scores.value = { ...scores.value, [scoreKey(d)]: d.score }))
 conn.on('game-end', (d) => {
   results.value = d
@@ -356,7 +378,7 @@ function Lobby() {
 
 // The whole screen says whether to speak: green when your team has the hand, red when another one does.
 effect(() => {
-  const h = holder.value
+  const h = drawing.value ? null : holder.value
   const team = lobby.value.players.find((p: Data) => p.name === me.value)?.team
   document.body.dataset.turn = !h ? '' : h.name === me.value || (team && h.team === team) ? 'go' : 'wait'
 })
@@ -365,7 +387,7 @@ function Game() {
   void tick.value // the countdown and the lockout redraw
   const t = track.value
   const mine = lobby.value.players.find((p: Data) => p.name === me.value)
-  const mineHolds = holder.value?.name === me.value
+  const mineHolds = !drawing.value && holder.value?.name === me.value
   const simultaneous = t?.mode === 'simultaneous'
   const unitLabel = myUnit()
   const isOut = eliminated.value.includes(unitLabel)
@@ -463,12 +485,19 @@ function Game() {
               {g.label} : {g.choices.join(' · ')}
             </p>
           ))}
-      {holder.value && (
+      {holder.value && drawing.value && (
+        <div class="turn">
+          <h1 class="d">Égalité</h1>
+          <p>Tirage au sort sur le grand écran…</p>
+        </div>
+      )}
+      {holder.value && !drawing.value && (
         <div class="turn">
           {mineHolds ? (
             <>
               <h1 class="d">À vous !</h1>
               <p>{t?.via === 'device' ? 'Répondez ci-dessous.' : 'Répondez à voix haute.'}</p>
+              {auto.value && <AnswerClock key={holderSince} total={holder.value.answerTime} since={holderSince} />}
             </>
           ) : mine?.team && holder.value.team === mine.team ? (
             <>

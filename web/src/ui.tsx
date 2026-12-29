@@ -239,7 +239,8 @@ export function AnswerClock({ total, since }: { total: number; since: number }) 
     const id = setInterval(() => redraw((x) => x + 1), 250)
     return () => clearInterval(id)
   }, [])
-  const left = total - (performance.now() - since) / 1000
+  // since is in the future during a tie draw: the clock stays full until then.
+  const left = Math.min(total, total - (performance.now() - since) / 1000)
   return (
     <>
       <strong class="countdown">{Math.max(0, Math.ceil(left))}</strong>

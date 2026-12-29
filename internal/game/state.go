@@ -80,7 +80,7 @@ func (r *Room) resume() {
 	switch {
 	case r.holder != nil:
 		// ponytail: the holder gets a full answer time again after a pause.
-		r.armAnswerTimer()
+		r.armAnswerTimer(0)
 	case r.buzzOpen:
 		r.openBuzz()
 	}

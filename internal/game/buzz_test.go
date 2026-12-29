@@ -16,6 +16,7 @@ type buzzAccepted struct {
 	Name       string   `json:"name"`
 	Team       string   `json:"team"`
 	Candidates []string `json:"candidates"`
+	Draw       float64  `json:"draw"`
 }
 
 func TestBuzzPicksOneWinner(t *testing.T) {
@@ -168,6 +169,23 @@ func TestAnswerTimeout(t *testing.T) {
 	if res.Name != "alice" || res.Correct {
 		t.Fatalf("result = %+v, want alice timed out", res)
 	}
+}
+
+// A tie draw is shown before the winner: the answer time only starts once it ends.
+func TestTieDrawDelaysAnswerTimeout(t *testing.T) {
+	r := newRoom(t, deviceManifest(2, obj{"via": "device", "answerTime": 0.02}))
+	alice := newPlayer(t, r, "alice")
+	bob := newPlayer(t, r, "bob")
+	ctrl, _ := startGameWith(t, r, obj{"pack": "basic", "control": "auto"}, alice, bob)
+	send(r, alice, "buzz", nil)
+	send(r, bob, "buzz", nil)
+	var acc buzzAccepted
+	expect(t, ctrl, "buzz-accepted", &acc)
+	if acc.Draw != tieDraw.Seconds() {
+		t.Fatalf("draw = %v, want %v for a tie", acc.Draw, tieDraw.Seconds())
+	}
+	time.Sleep(60 * time.Millisecond)
+	expectNo(t, r, ctrl, "answer-result")
 }
 
 func TestStaleTimersIgnored(t *testing.T) {

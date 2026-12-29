@@ -237,7 +237,7 @@ conn.on('track-start', (d) => {
 conn.on('timer-start', () => (live.value = true))
 conn.on('buzz-accepted', (d) => {
   holder.value = d
-  holderSince = performance.now()
+  holderSince = performance.now() + (d.draw ?? 0) * 1000
   holderAnswer.value = null
   checked.value = []
   if ((d.candidates ?? []).length > 1) logEvent(`Égalité de buzz : ${d.candidates.join(', ')} — tirage`, 'warn')
@@ -273,6 +273,8 @@ conn.on('game-paused', (d) => {
   logEvent(d.reason === 'control' ? 'Partie en pause' : 'Pause technique', 'warn')
 })
 conn.on('game-resumed', () => {
+  // The server gives the holder a full answer time again after a pause.
+  holderSince = performance.now()
   paused.value = null
   state.value = 'in-progress'
   logEvent('Partie reprise', 'mu')
