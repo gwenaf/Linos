@@ -133,6 +133,8 @@ conn.on('configured', (d) => {
   auto.value = d.control === 'auto'
 })
 conn.on('game-start', (d) => {
+  // The cinematic opens the game; the first track waits for it, its clock only starts once this screen plays the media.
+  cinematic.value = activated.value && !matchMedia('(prefers-reduced-motion: reduce)').matches
   title.value = d.title
   scores.value = {}
   results.value = null
@@ -227,12 +229,16 @@ export default function Host() {
   if (!activated.value) {
     // Browsers only allow sound after a user gesture on the page.
     return (
-      <main class="host activate" onClick={() => (activated.value = true)}>
+      <main
+        class="host activate"
+        onClick={() => (activated.value = true)}
+      >
         <Banner />
         <p>Cliquez pour activer l'écran de jeu et le son</p>
       </main>
     )
   }
+  if (cinematic.value) return <Cinematic />
   return (
     <main class="host">
       {paused.value && (
@@ -266,6 +272,133 @@ export default function Host() {
 }
 
 // TvBar is the top bar of every TV screen: the name, what is going on, where we are.
+// Launch cinematic: the seven strings of Linos' lyre are drawn, a hand plays the opening of the Seikilos
+// song, the oldest Greek melody that survives whole, and the name rises on its last chord. Times are
+// seconds from the start; the name and caption follow the same clock in style.css (.cinematic).
+const cinematic = signal(false)
+// The scale of the song, an octave down for a warmer string: e g a b c# d e'.
+const STRINGS = [164.81, 196, 220, 246.94, 277.18, 293.66, 329.63]
+// Each pluck: string, time, strength. "Hoson zês, phainou": a e' e', c# d e' d; then the chord of a.
+const PLUCKS: [number, number, number][] = [
+  [2, 1.0, 0.8],
+  [6, 1.26, 0.9],
+  [6, 1.78, 1],
+  [4, 2.56, 0.7],
+  [5, 2.82, 0.75],
+  [6, 3.08, 0.85],
+  [5, 3.34, 0.9],
+  [2, 4.2, 0.9],
+  [4, 4.33, 0.85],
+  [6, 4.48, 1],
+]
+const CINEMATIC_END = 8
+const easeOut = (x: number) => 1 - (1 - Math.min(1, Math.max(0, x))) ** 3
+
+// pluckedString models a plucked string (Karplus-Strong): a burst of noise circulates in a loop as
+// long as one period and loses its high end at each turn, like a gut string. No media file needed.
+function pluckedString(ctx: AudioContext, freq: number, strength: number): AudioBuffer {
+  const period = Math.round(ctx.sampleRate / freq)
+  const loop = new Float32Array(period)
+  for (let i = 0; i < period; i++) loop[i] = Math.random() * 2 - 1
+  // A soft pluck with the finger: the burst is smoothed before it starts to ring.
+  for (let pass = 0; pass < 8; pass++) for (let i = 0; i < period; i++) loop[i] = (loop[i] + loop[(i + 1) % period]) / 2
+  const buffer = ctx.createBuffer(1, ctx.sampleRate * 4, ctx.sampleRate)
+  const out = buffer.getChannelData(0)
+  for (let i = 0; i < out.length; i++) {
+    const at = i % period
+    out[i] = loop[at] * strength
+    loop[at] = 0.997 * 0.5 * (loop[at] + loop[(at + 1) % period])
+  }
+  return buffer
+}
+
+function Cinematic() {
+  const canvas = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    const audio = new AudioContext()
+    const master = audio.createGain()
+    master.gain.value = 0.14
+    // Rounds off what brightness is left.
+    const soften = audio.createBiquadFilter()
+    soften.type = 'lowpass'
+    soften.frequency.value = 2200
+    master.connect(soften).connect(audio.destination)
+    for (const [s, at, strength] of PLUCKS) {
+      const note = audio.createBufferSource()
+      note.buffer = pluckedString(audio, STRINGS[s], strength)
+      note.connect(master)
+      note.start(audio.currentTime + at)
+    }
+
+    const c = canvas.current!
+    const g = c.getContext('2d')!
+    const started = performance.now()
+    let frame = 0
+    const draw = () => {
+      const t = (performance.now() - started) / 1000
+      if (t >= CINEMATIC_END) {
+        cinematic.value = false
+        return
+      }
+      const w = (c.width = c.clientWidth * devicePixelRatio)
+      const h = (c.height = c.clientHeight * devicePixelRatio)
+      const top = h * 0.24
+      const bottom = h * 0.76
+      const color = getComputedStyle(c).color
+      // The strings leave as the name comes.
+      g.globalAlpha = 1 - easeOut((t - 5) / 1.1)
+      STRINGS.forEach((_, i) => {
+        const x = w / 2 + (i - 3) * w * 0.052
+        // Drawn from the top, one after the other.
+        const end = top + (bottom - top) * easeOut((t - i * 0.07) / 0.8)
+        // A plucked string bows out between its two fixed ends and settles; plucks add up.
+        let bow = 0
+        let swing = 0
+        for (const [s, at, strength] of PLUCKS) {
+          if (s !== i || t < at) continue
+          const amp = w * 0.012 * strength * Math.exp(-(t - at) / 0.7)
+          bow += amp * Math.cos((t - at) * (38 + i * 5))
+          swing += amp
+        }
+        g.strokeStyle = g.fillStyle = color
+        // The eye sees a fast string as a faint lens: the space it sweeps.
+        if (swing > 0.5) {
+          g.save()
+          g.globalAlpha *= 0.14
+          g.beginPath()
+          g.moveTo(x, top)
+          g.quadraticCurveTo(x + swing * 2, (top + end) / 2, x, end)
+          g.quadraticCurveTo(x - swing * 2, (top + end) / 2, x, top)
+          g.fill()
+          g.restore()
+        }
+        // Low strings are thicker.
+        g.lineWidth = h * (0.0042 - i * 0.0004)
+        g.beginPath()
+        g.moveTo(x, top)
+        g.quadraticCurveTo(x + bow * 2, (top + end) / 2, x, end)
+        g.stroke()
+      })
+      frame = requestAnimationFrame(draw)
+    }
+    frame = requestAnimationFrame(draw)
+    const end = () => (cinematic.value = false)
+    addEventListener('keydown', end)
+    return () => {
+      cancelAnimationFrame(frame)
+      removeEventListener('keydown', end)
+      audio.close()
+    }
+  }, [])
+  return (
+    <main class="host cinematic" onClick={() => (cinematic.value = false)}>
+      <canvas ref={canvas} aria-hidden="true" />
+      <h1 class="logo">Linos</h1>
+      <p class="cap">ΛΙΝΟΣ · maître d’Orphée</p>
+    </main>
+  )
+}
+
 function TvBar({ middle, right, warn }: { middle?: preact.ComponentChildren; right?: preact.ComponentChildren; warn?: boolean }) {
   return (
     <header class={warn ? 'tvbar warn' : 'tvbar'}>
