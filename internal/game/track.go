@@ -281,6 +281,7 @@ func (r *Room) startTrack() {
 	r.correctCount = map[string]int{}
 	r.answerTries = map[string]map[any]int{}
 	r.pendingPoints = nil
+	r.hiddenResults = nil
 	r.newGuessCycle()
 	r.paused, r.clockStops = 0, 0
 	r.headStartOver = r.owner == nil || r.rules.headStart == 0
@@ -434,7 +435,11 @@ func (r *Room) endTrack(reason string) {
 }
 
 func (r *Room) trackEndPayload() map[string]any {
-	return map[string]any{"index": r.current, "reason": r.endReason, "guesses": r.track().Guesses}
+	end := map[string]any{"index": r.current, "reason": r.endReason, "guesses": r.track().Guesses}
+	if len(r.hiddenResults) > 0 {
+		end["results"] = r.hiddenResults
+	}
+	return end
 }
 
 // skip ends the current track if it started, and moves on; a pending theme pick or wager is dropped.

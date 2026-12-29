@@ -109,6 +109,12 @@ func (r *Room) simultaneousAnswer(c *Client, label, value string, at time.Time) 
 	}
 	slog.Info("answer submitted", "player", p.name, "guess", g.Label, "value", value, "correct", correct, "points", points)
 
+	hidden := map[string]any{"name": p.name, "guess": g.Label, "correct": correct, "points": points}
+	if p.team != nil {
+		hidden["team"] = p.team.name
+	}
+	r.hiddenResults = append(r.hiddenResults, hidden)
+
 	result := submission(p, g, value, correct)
 	result["points"] = points
 	result["final"] = final

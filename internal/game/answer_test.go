@@ -174,10 +174,21 @@ func TestSimultaneousAnswers(t *testing.T) {
 
 	answer(carol, "", "1984", submitted{Guess: "Année", Correct: false, Points: -2})
 	answer(carol, "", "Europe", submitted{Guess: "Artiste", Correct: false, Points: -2})
-	var end trackEnd
+	var end struct {
+		Reason  string
+		Results []struct {
+			Name, Team, Guess string
+			Correct           bool
+			Points            int
+		}
+	}
 	expect(t, ctrl, "track-end", &end)
 	if end.Reason != "answered" {
 		t.Fatalf("track-end = %+v, want answered once everyone answered everything", end)
+	}
+	// The TV learns who found what only now.
+	if first := end.Results[0]; len(end.Results) != 9 || first.Name != "alice" || first.Team != "rouge" || first.Guess != "Titre" || !first.Correct || first.Points != 10 {
+		t.Fatalf("track-end results = %+v, want the 9 answers, alice first", end.Results)
 	}
 	var score scoreUpdate
 	for score.Team != "rouge" || score.Score < 100 { // points arrive one answer at a time

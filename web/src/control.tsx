@@ -168,6 +168,12 @@ conn.on('tiebreak', (d) => {
   logEvent(`Mort subite : ${units.join(' contre ')}`, 'warn')
 })
 conn.on('lobby-update', (d) => {
+  // During a game, a player leaving or coming back is logged: no lobby list shows it.
+  if (!inLobby())
+    for (const p of d.players) {
+      const was = lobby.value.players.find((q: Data) => q.name === p.name)
+      if (was && was.connected !== p.connected) logEvent(p.connected ? `${p.name} est revenu` : `${p.name} est déconnecté`, p.connected ? 'mu' : 'warn')
+    }
   lobby.value = d
   setTeams(d.teams)
   state.value = d.state
@@ -307,7 +313,8 @@ addEventListener('keydown', (e) => {
     conn.send('resume')
   } else if (holder.value && master() && t && !trackEnded.value && /^([1-9]|enter|t|m)$/.test(k)) {
     const g = remaining(t)
-    if (k === 'enter') validate(checked.value)
+    // Enter also moves on and resumes: with nothing ticked it must not fail the player.
+    if (k === 'enter') checked.value.length && validate(checked.value)
     else if (k === 't') validate(g.map((x: Data) => x.label))
     else if (k === 'm') validate([])
     else if (g[+k - 1]) toggle(g[+k - 1].label)
@@ -346,6 +353,7 @@ export default function Control() {
 function Top() {
   const c = configured.value
   const game = !inLobby()
+  const off: string[] = lobby.value.players.filter((p: Data) => !p.connected).map((p: Data) => p.name)
   const sub = c && [c.title || c.pack, lobby.value.teams.length ? 'en équipes' : 'chacun pour soi', master() ? 'maître du jeu' : 'automatique']
   return (
     <header class="ct-top">
@@ -355,6 +363,11 @@ function Top() {
         <b>Régie</b>
         {game && sub && <span class="mu ct-sub">· {sub.join(' · ')}</span>}
         <span class="spacer" />
+        {game && off.length > 0 && (
+          <span class="t warn">
+            ⚠ {off.length} déconnecté{off.length > 1 ? 's' : ''} : {off.join(', ')}
+          </span>
+        )}
         {conn.connected.value ? <span class="t good">✓ Connecté</span> : <span class="t warn">↻ Reconnexion…</span>}
         {isLocalPage && (
           <button class="sm" onClick={openHost}>
@@ -1082,8 +1095,8 @@ function Validation({ t, name }: { t: Data; name: string }) {
         ))}
       </div>
       <div class="row ct-verdict">
-        <button class="primary" onClick={() => validate(checked.value)}>
-          Valider · {n > 0 ? `${n} trouvé${n > 1 ? 's' : ''}` : 'rien de trouvé'} <span class="kbd">Entrée</span>
+        <button class="primary" disabled={n === 0} onClick={() => validate(checked.value)}>
+          {n > 0 ? `Valider · ${n} trouvé${n > 1 ? 's' : ''}` : 'Cochez ce qui est juste'} <span class="kbd">Entrée</span>
         </button>
         <button class="ct-yes" onClick={() => validate(guesses.map((g: Data) => g.label))}>
           ✓ Tout bon <span class="kbd">T</span>
@@ -1092,7 +1105,7 @@ function Validation({ t, name }: { t: Data; name: string }) {
           ✕ Mauvaise réponse <span class="kbd">M</span>
         </button>
       </div>
-      <p class="note">Rien de coché puis Valider = mauvaise réponse. Une réponse incomplète compte élément par élément (règle du pack).</p>
+      <p class="note">Rien de juste : Mauvaise réponse (M). Une réponse incomplète compte élément par élément (règle du pack).</p>
     </section>
   )
 }

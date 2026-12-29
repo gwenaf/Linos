@@ -2226,6 +2226,7 @@ body[data-turn='wait'] {
 }
 
 .roulette .strip li {
+  white-space: nowrap;
   height: 1.1em;
   line-height: 1.1em;
 }

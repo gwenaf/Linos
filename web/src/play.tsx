@@ -614,7 +614,10 @@ function AnswerForm({ played }: { played: number }) {
           key={g.label}
           onSubmit={(e) => {
             e.preventDefault()
-            submit(g.label, new FormData(e.target as HTMLFormElement).get('value') as string)
+            const form = e.target as HTMLFormElement
+            submit(g.label, new FormData(form).get('value') as string)
+            // A wrong answer leaves the form up for another try: start it empty.
+            form.reset()
           }}
         >
           <strong>{g.label}</strong>
