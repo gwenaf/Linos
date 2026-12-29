@@ -379,6 +379,10 @@ func (r *Room) trackPayload(role string) map[string]any {
 		prev = it.round
 	}
 	control["rounds"] = starts
+	// What comes after, when it is already known: slots of a theme or random round are filled later.
+	if n := r.current + 1; n < len(r.playlist) && r.playlist[n].round == it.round && r.playlist[n].track != nil {
+		control["next"] = r.playlist[n].track.Guesses
+	}
 
 	switch role {
 	case RoleHost:

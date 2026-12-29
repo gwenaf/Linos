@@ -1,7 +1,7 @@
 import { computed, effect, signal } from '@preact/signals'
 import { useEffect, useMemo, useRef } from 'preact/hooks'
 import { connect, type Data } from './ws'
-import { AnswerClock, Banner, Glyph, IMAGE, Qr, Scores, Stage, TimeBar, VIDEO, followRoundIntro, howToAnswer, roundIntro, withZeros, effectsAt, finalEffects, outroVolume, whenLoaded, scoreKey, scoreTable, setTeams, chooserName, unitName } from './ui'
+import { AnswerClock, Banner, Glyph, IMAGE, Qr, Scores, Stage, TimeBar, VIDEO, followRoundIntro, howToAnswer, roundIntro, withZeros, effectsAt, finalEffects, outroVolume, whenLoaded, scoreKey, scoreTable, setTeams, unitName } from './ui'
 
 const conn = connect('host')
 
@@ -238,7 +238,7 @@ export default function Host() {
       {paused.value && (
         <div class="pause-screen">
           <p class="d">Pause</p>
-          <p class="cap">Le maître du jeu reprend la partie</p>
+          <p class="cap">En attente du maître du jeu</p>
         </div>
       )}
       {banner.value && <p class="banner toast">{banner.value}</p>}
@@ -355,14 +355,17 @@ function Players({ players }: { players: Data[] }) {
 
 function ThemePick() {
   const p = pick.value
+  // The team in big, sized to stay on one line; its captain, who holds the choice, under it.
+  const unit = unitName(p.picker)
+  const captain = p.picker.team && p.chooser
   return (
     <>
       <TvBar middle={roundLabel()} right="Choix du thème" />
-      <h1 class="d">
+      <h1 class="d" style={{ fontSize: `min(18vh, ${130 / Math.max(8, unit.length)}vw)` }}>
         <Glyph team={p.picker?.team} />
-        {chooserName(p)}
+        {unit}
       </h1>
-      <p class="holder">choisit le thème…</p>
+      <p class="holder">{captain ? `${captain} choisit le thème…` : 'choisit le thème…'}</p>
       <ul class="theme-tiles">
         {p.themes.map((th: Data) => (
           <li key={th.id} class="d">
@@ -751,7 +754,7 @@ function TrackView() {
                 .map((h: Data, i: number) => (
                   <p class="hint" key={h.at}>
                     <b class="cap">Indice {i + 1}</b>
-                    {h.text}
+                    {h.text.replace(/^indice\s*\d*\s*:\s*/i, '')}
                   </p>
                 ))}
               {locked.length > 0 && (

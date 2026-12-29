@@ -1,7 +1,7 @@
 import { computed, effect, signal } from '@preact/signals'
 import { useState } from 'preact/hooks'
 import { connect, store, type Data } from './ws'
-import { AnswerClock, Answers, Banner, Glyph, Results, TimeBar, chooserName, scoreKey, scoreTable, followRoundIntro, howToAnswer, roundIntro, setTeams, unitName } from './ui'
+import { AnswerClock, Answers, Banner, Glyph, Results, TimeBar, chooserName, scoreKey, scoreTable, followRoundIntro, howToAnswer, roundIntro, setTeams, signed, unitName } from './ui'
 
 const TOKEN = 'linos-player'
 // A reconnection invite (QR code shown by control) replaces a lost token, once.
@@ -26,6 +26,8 @@ const paused = signal(false)
 const feedback = signal('')
 // result is this phone's last answer, shown big: found and the points, or missed.
 const result = signal<Data>(null)
+// Points this phone won or lost on the track, one entry per answer: the end of the track sums them.
+const gained = signal<number[]>([])
 const scores = signal<Record<string, number>>({})
 const results = signal<Data>(null)
 const kicked = signal(false)
@@ -105,6 +107,8 @@ conn.on('theme-pick-request', (d) => {
   ended.value = null
   pick.value = d
   notice.value = ''
+  result.value = null
+  feedback.value = ''
 })
 // themeName gives the name of a theme offered in the pick, known by its id.
 const themeName = (id: string) => pick.value?.themes.find((th: Data) => th.id === id)?.name ?? id
@@ -117,6 +121,8 @@ conn.on('wager-request', (d) => {
   ended.value = null
   wagerRequest.value = d
   wagered.value = false
+  result.value = null
+  feedback.value = ''
 })
 conn.on('wagered', (d) => {
   if (unitName(d) === myUnit()) wagered.value = true
@@ -190,6 +196,7 @@ conn.on('track-start', (d) => {
   result.value = null
   live.value = false
   done.value = []
+  gained.value = []
   sent.value = false
   lockedUntil.value = 0
   buzzNote.value = ''
@@ -236,6 +243,7 @@ conn.on('answer-result', (d) => {
   if (d.name !== me.value) return
   feedback.value = ''
   result.value = { ...d, found }
+  gained.value = [...gained.value, d.points ?? 0]
 })
 conn.on('lockout', (d) => {
   if (unitName(d) !== myUnit()) return
@@ -508,7 +516,7 @@ function Game() {
             )}
           </p>
           {live.value && <TimeBar left={t.duration - played} total={t.duration} />}
-          {toFind.length > 0 && <p class="to-find-line">À trouver : {toFind.join(' · ')}</p>}
+          {toFind.length > 0 && !canAnswer && <p class="to-find-line">À trouver : {toFind.join(' · ')}</p>}
         </>
       )}
       {t?.via !== 'device' &&
@@ -574,6 +582,7 @@ function Game() {
           )}
         </button>
       )}
+      {ended.value && gained.value.length > 1 && <p class="lead">Total de la piste : {signed(gained.value.reduce((a, b) => a + b, 0))}</p>}
       {ended.value && <Answers guesses={ended.value.guesses} />}
     </>
   )
@@ -581,11 +590,13 @@ function Game() {
 
 // Result shows this phone's answer, found or missed, with the points.
 function Result({ d }: { d: Data }) {
+  // An answer given aloud names no element.
+  const what = d.found.filter(Boolean).join(' · ')
   return (
     <div class={d.correct ? 'result yes' : 'result no'}>
       <span class="d">{d.correct ? 'Trouvé' : 'Raté'}</span>
       {d.points !== 0 && <span class="d"> {d.points > 0 ? `+${d.points}` : d.points}</span>}
-      <p>{d.correct ? d.found.join(' · ') : d.remaining > 0 ? `Encore ${d.remaining} essai(s)` : 'Plus d’essai sur cet élément'}</p>
+      <p>{d.correct ? what : d.remaining > 0 ? `Encore ${d.remaining} essai${d.remaining > 1 ? 's' : ''}` : what ? `Plus d’essai pour : ${what}` : 'Plus d’essai sur cette piste'}</p>
     </div>
   )
 }
@@ -657,7 +668,7 @@ function AnswerForm({ played }: { played: number }) {
           <strong>{g.label}</strong>
           {g.type !== 'choice' ? (
             <>
-              <input name="value" inputMode={g.type === 'number' ? 'decimal' : 'text'} autoComplete="off" required />
+              <input name="value" placeholder="Votre réponse" aria-label={g.label} inputMode={g.type === 'number' ? 'decimal' : 'text'} autoComplete="off" required />
               <button class="primary">Valider</button>
             </>
           ) : played >= (g.choicesAt ?? 0) ? (

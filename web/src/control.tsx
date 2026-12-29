@@ -1,7 +1,7 @@
 import { computed, effect, signal } from '@preact/signals'
 import type { ComponentChildren } from 'preact'
 import { connect, hostRights, onHostMachine, store, type Data } from './ws'
-import { AnswerClock, Glyph, Results, TimeBar, chooserName, scoreKey, scoreTable, followRoundIntro, howToAnswer, roundIntro, setTeams, unitName, withZeros } from './ui'
+import { AnswerClock, Glyph, Results, TimeBar, chooserName, scoreKey, scoreTable, followRoundIntro, howToAnswer, roundIntro, setTeams, signed, unitName, withZeros } from './ui'
 
 const MASTER_TOKEN = 'linos-master'
 const invite = new URLSearchParams(location.search).get('invite')
@@ -62,7 +62,6 @@ const events = signal<LogLine[]>([])
 const clockTime = () => new Date().toLocaleTimeString('fr-FR')
 // logEvent adds a line to the journal; c is its meaning: good, bad, warn or mu (routine).
 const logEvent = (m: string, c = '') => (events.value = [{ t: clockTime(), m, c }, ...events.value].slice(0, 40))
-const signed = (n: number) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0')
 const who = (d: Data) => (d.team && d.name && d.team !== d.name ? `${d.name} (${d.team})` : unitName(d))
 
 const network = signal<Data>(null)
@@ -328,7 +327,11 @@ addEventListener('keydown', (e) => {
     else if (k === 'm') validate([])
     else if (g[+k - 1]) toggle(g[+k - 1].label)
   } else if (k === 'enter' && (roundIntro.value || (t && trackEnded.value && !pick.value && !wagerRequest.value))) conn.send('skip')
-  else if (k === 's') conn.send('skip')
+  // One key next to the validation keys: a track under way or a pending choice is not dropped on a slip.
+  else if (k === 's') {
+    const ask = pick.value ? 'Passer ce choix ?' : wagerRequest.value ? 'Passer les mises ?' : t && !trackEnded.value ? 'Passer la piste en cours ?' : ''
+    if (!ask || confirm(ask)) conn.send('skip')
+  }
   else if (k === 'p' && state.value === 'in-progress') conn.send('pause')
   else return
   e.preventDefault()
@@ -485,6 +488,7 @@ function Lobby() {
       <div class="ct-lobby">
         {results.value && (
           <div class="ct-full">
+            {results.value.reason !== 'aborted' && <p class="lab">Partie terminée</p>}
             <Results data={results.value} />
           </div>
         )}
@@ -784,11 +788,17 @@ function LobbyFoot() {
         </div>
       </div>
       <span class="note ct-hint">
-        {!configured.value ? 'Choisissez un pack.' : state.value !== 'ready' ? 'Tous les joueurs connectés doivent être prêts.' : 'Tout le monde est prêt.'}
+        {!configured.value ? 'Choisissez un pack.' : state.value !== 'ready' ? 'Tout le monde n’est pas prêt : vous pouvez lancer quand même.' : 'Tout le monde est prêt.'}
       </span>
-      <button class="primary ct-go" disabled={state.value !== 'ready' || !configured.value} onClick={() => conn.send('start-game')}>
-        Lancer la partie
-      </button>
+      {state.value === 'ready' || !configured.value ? (
+        <button class="primary ct-go" disabled={!configured.value} onClick={() => conn.send('start-game')}>
+          Lancer la partie
+        </button>
+      ) : (
+        <button class="ct-go" onClick={() => confirm('Tout le monde n’est pas prêt. Lancer la partie quand même ?') && conn.send('start-game', { force: true })}>
+          Lancer quand même…
+        </button>
+      )}
     </footer>
   )
 }
@@ -846,12 +856,14 @@ function Side() {
         </div>
 
         <ol class="ct-scores">
-          {rows.map(([name, score], i) => {
+          {rows.map(([name, score]) => {
+            // Equal scores share a rank; nobody leads while every score is 0.
+            const rank = rows.filter((r) => r[1] > score).length + 1
             const d = score - (before.value[name] ?? 0)
             const out = eliminated.value.includes(name)
             return (
-              <li key={name} class={[i === 0 && 'first', out && 'out'].filter(Boolean).join(' ')}>
-                <span class="mu">{i + 1}</span>
+              <li key={name} class={[rank === 1 && score !== 0 && 'first', out && 'out'].filter(Boolean).join(' ')}>
+                <span class="mu">{rank}</span>
                 <span class="ct-grow">
                   <Glyph team={teams.includes(name) ? name : null} />
                   {name}
@@ -902,7 +914,7 @@ function Side() {
         ) : (
           <button disabled>En pause</button>
         )}
-        <button onClick={() => conn.send('end-game')}>Terminer la partie</button>
+        <button onClick={() => confirm('Terminer la partie maintenant ? Les résultats s’affichent et tout le monde revient au salon.') && conn.send('end-game')}>Terminer la partie…</button>
         <button class="danger ct-dashed" onClick={() => confirm('Annuler la partie ? Les scores ne seront pas conservés.') && conn.send('abort')}>
           ✕ Annuler la partie…
         </button>
@@ -1240,7 +1252,7 @@ function Interlude({ t }: { t: Data }) {
             ? 'Les résultats de la partie'
             : next
               ? `Manche ${next.round + 1} · ${configured.value?.rounds?.[next.round] ?? ''}`
-              : `Piste ${(seg?.pos ?? t.index + 1) + 1} / ${seg?.n ?? t.total}`}
+              : `Piste ${(seg?.pos ?? t.index + 1) + 1} / ${seg?.n ?? t.total}${t.next ? ` · ${t.next.map(answerText).filter(Boolean).join(' — ')}` : ''}`}
         </span>
       </div>
       <Foot note="La TV montre les réponses et les points jusqu'à ce que vous passiez à la suite.">

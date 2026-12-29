@@ -26,7 +26,9 @@ func TestGameLifecycle(t *testing.T) {
 	send(r, alice, "buzz", nil)
 	expectError(t, alice, "wrong-state")
 	send(r, ctrl, "start-game", nil)
-	expectError(t, ctrl, "wrong-state")
+	expectError(t, ctrl, "not-ready")
+	send(r, ctrl, "start-game", "force")
+	expectError(t, ctrl, "bad-data")
 	send(r, alice, "ready", map[string]bool{"ready": true})
 	expectState(t, ctrl, stateReady)
 	send(r, ctrl, "start-game", nil)
@@ -203,4 +205,17 @@ func TestPlayerLeavingDoesNotPauseByDefault(t *testing.T) {
 	if len(paused.MissingPlayers) != 0 {
 		t.Fatalf("paused = %+v, want only the TV missing", paused)
 	}
+}
+
+func TestForcedStart(t *testing.T) {
+	r := newRoom(t, nil)
+	ctrl := newControl(t, r)
+	newPlayer(t, r, "alice")
+	send(r, ctrl, "configure", obj{"pack": "basic"})
+	expect(t, ctrl, "configured", nil)
+	host := join(r, RoleHost, nil)
+	expect(t, host, "welcome", nil)
+	// Alice never said she was ready: the gamemaster starts anyway.
+	send(r, ctrl, "start-game", obj{"force": true})
+	expect(t, ctrl, "game-start", nil)
 }

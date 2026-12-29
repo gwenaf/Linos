@@ -37,6 +37,9 @@ export function unitName(d: Data): string {
 }
 
 /** Who picks a theme: the player, or "Alice (Les Rouges)" for a team's captain. */
+// signed writes points won or lost with their sign.
+export const signed = (n: number) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0')
+
 export function chooserName(pick: Data): string {
   return pick.picker.team && pick.chooser ? `${pick.chooser} (${pick.picker.team})` : unitName(pick.picker)
 }
@@ -55,7 +58,7 @@ export function Scores({ scores }: { scores: Record<string, number> }) {
   const rows = Object.entries(scores).sort((a, b) => b[1] - a[1])
   if (rows.length === 0) return null
   return (
-    <ol class="scores">
+    <ol class="scores" style={{ '--n': rows.length }}>
       {rows.map(([name, score]) => (
         <li key={name}>
           <span>{name}</span>
