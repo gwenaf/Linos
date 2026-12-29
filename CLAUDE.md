@@ -17,7 +17,7 @@ cmd/linos/          point d'entrée, câblage uniquement
 internal/server/    HTTP : pages, /ws, /media, /api/*, /qr.png, /edit (/media, /api/* sauf /api/log, /qr.png et /edit réservés au PC hôte)
 internal/game/      logique de jeu (salon, lobby, buzz, pistes, scores, états), testable sans réseau
 internal/ws/        transport WebSocket : rôles, lecture/écriture vers game.Room
-internal/network/   adresses IP locales pour le QR code ; pare-feu à venir
+internal/network/   adresses IP locales pour le QR code ; règle de pare-feu Windows
 internal/mdns/      annonce blindtest.local
 internal/pack/      gamepacks (manifest.json + médias locaux), validation
 internal/tags/      import rapide : fichiers audio envoyés, tags lus, pack dossier généré
