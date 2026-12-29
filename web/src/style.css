@@ -3468,3 +3468,20 @@ body[data-turn='wait'] {
     margin-block: 0.8rem 0.5rem;
   }
 }
+
+/* TV standings: read from the sofa, smaller only when the list is long. */
+.host .board .scores {
+  font-size: clamp(2.2vh, calc(26vh / var(--n, 5)), 3.6vh);
+}
+
+/* Phone answer field: as easy to hit as the choice buttons. */
+.play .answer-form input {
+  flex: 1 1 10rem;
+  min-width: 0;
+  min-height: 3rem;
+}
+
+.play .answer-form button.primary {
+  min-height: 3rem;
+  padding-inline: 1.25rem;
+}

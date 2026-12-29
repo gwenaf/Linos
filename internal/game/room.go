@@ -226,7 +226,7 @@ var commands = map[string]struct {
 	"media-started":    {RoleHost, []string{stateInProgress}},
 	"list-packs":       {RoleControl, nil},
 	"configure":        {RoleControl, lobbyStates},
-	"start-game":       {RoleControl, []string{stateReady}},
+	"start-game":       {RoleControl, lobbyStates},
 	"pause":            {RoleControl, []string{stateInProgress}},
 	"resume":           {RoleControl, []string{statePaused, stateTechnicalPause}},
 	"validate":         {RoleControl, runningStates},
@@ -294,7 +294,7 @@ func (r *Room) handle(e event) {
 	case "configure":
 		r.configure(c, e.msg)
 	case "start-game":
-		r.startGame(c)
+		r.startGame(c, e.msg)
 	case "pause":
 		r.freeze(statePaused)
 		r.broadcast(NewMessage("game-paused", r.pausedPayload()))

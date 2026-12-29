@@ -52,7 +52,7 @@ Sens : `C → S` client vers serveur, `S → C` serveur vers client(s).
 
 ### Partie
 
-- `start-game` (C → S, `control`, en `ready`) : lancer la partie. Refusé (`no-host`) tant qu'aucun écran `host` n'est connecté. Remet les scores à zéro.
+- `start-game` (C → S, `control`, en `lobby` ou `ready`) : lancer la partie. Refusé (`not-ready`) en `lobby`, sauf avec `{force: true}` : le maître du jeu lance sans attendre les joueurs pas prêts. Refusé (`no-host`) tant qu'aucun écran `host` n'est connecté. Remet les scores à zéro.
 - `end-game` (C → S, `control`) : terminer la partie manuellement.
 - `game-start` (S → C) : la partie commence. Contient `title`, `control`, `tracks` (nombre de pistes prévues) et `jokers` (jokers double par équipe pour la partie). Refusé sans pack (`no-pack`) ou si les manches ne sélectionnent aucune piste (`empty-playlist`).
 - `pause` / `resume` (C → S, `control`) : mettre en pause ou reprendre la partie. `resume` est aussi accepté en pause technique : la partie continue sans les joueurs absents, tolérés jusqu'à leur retour. Sans écran `host`, `resume` laisse la partie en pause technique.
@@ -85,7 +85,7 @@ Une « équipe » désigne ci-dessous une équipe (`team`) ou un joueur sans éq
 
 - `track-start` (S → C) : nouvelle piste, en état « chargement » : le buzz reste fermé. Tous reçoivent `index`, `total`, `roundTrack` et `roundTracks` (place de la piste dans sa manche et nombre de pistes de celle-ci), `round` (-1 sans manches), `duration`, `mode` (`buzz` ou `simultaneous`), `via` (`oral` ou `device`), `attempts`, `rebound`, `pauseOnBuzz` et `guesses`.
   - L'écran hôte reçoit en plus `media` (URL `/media/…`), `start`, `playbackRate` (1 par défaut), `outro` (secondes jouées après la fin, en fondu ; 0 arrête le média), `outroMedia` et `outroStart` si un autre fichier joue l'outro (à vitesse normale, depuis `outroStart`), `reveal` et `hints` ; il gère lui-même dévoilements et indices sur son lecteur.
-  - Les joueurs ne reçoivent que `label`, `type` et, pour un `choice`, `choices` et `choicesAt`. `control` reçoit les éléments complets, réponses comprises, et `rounds` : pour chaque manche, `round` (indice) et `index` (sa première piste), pour la barre d'avancement ; ces débuts bougent quand un thème ajoute des pistes.
+  - Les joueurs ne reçoivent que `label`, `type` et, pour un `choice`, `choices` et `choicesAt`. `control` reçoit les éléments complets, réponses comprises, `next` (les éléments de la piste suivante, quand elle est dans la même manche et déjà connue) et `rounds` : pour chaque manche, `round` (indice) et `index` (sa première piste), pour la barre d'avancement ; ces débuts bougent quand un thème ajoute des pistes.
 - `media-started` (C → S, `host`) : la lecture a réellement commencé. Le chrono de la piste démarre et le buzz s'ouvre. Hors chargement : `error` `wrong-state`.
 - `timer-start` (S → C) : chrono lancé. Contient `index` et `duration`. Le chrono s'arrête pendant les pauses et pendant qu'un joueur a la main ; la piste se termine quand `duration` a été jouée.
 - `reveal` (S → C, `host`) : étape de dévoilement. Champs d'une étape du manifest : `at`, `audio`, `video`, `blur` (px), `pixelate` (taille des pixels), `grayscale` (0 à 1), `image` (photo fixe à la place de la vidéo, `""` la retire). Flou, pixelisation et gris varient linéairement jusqu'à l'étape suivante qui les fixe. En fin de piste tout est dévoilé ; un audio garde sa photo.
@@ -110,7 +110,7 @@ Une « équipe » désigne ci-dessous une équipe (`team`) ou un joueur sans éq
 ### Partie
 
 - `lobby` : état initial. Les joueurs rejoignent le salon, s'identifient, choisissent une équipe et se déclarent prêts. Le pack et les règles sont configurés.
-- `ready` : tous les joueurs identifiés et connectés sont prêts (au moins un). Seul état où `start-game` est accepté. Le serveur bascule automatiquement entre `lobby` et `ready`.
+- `ready` : tous les joueurs identifiés et connectés sont prêts (au moins un). Seul état où `start-game` est accepté sans `force`. Le serveur bascule automatiquement entre `lobby` et `ready`.
 - `in-progress` : la partie est en cours et les manches s'enchaînent.
 - `paused` : pause demandée par le maître du jeu. Personne ne peut buzzer ni répondre.
 - `technical-pause` : pause automatique quand l'écran hôte perd la connexion, ou, avec `pauseOnLeave` (voir `configure`), qu'un joueur identifié reste déconnecté plus de 15 s ; sans `pauseOnLeave`, la partie continue et le joueur la reprend à son retour (téléphone verrouillé, changement de réseau : revenu avant, la partie continue sans pause). Un joueur qui s'est nommé pendant la partie ne la met pas en pause en partant (on ne peut pas bloquer une partie en la rejoignant puis en fermant la page) ; il compte à la partie suivante. Personne ne peut buzzer ni répondre. Sortie automatique quand tout le monde est revenu, ou manuelle par `control` : `kick` du joueur absent, ou `resume` pour continuer sans lui (impossible sans écran hôte).

@@ -14,7 +14,18 @@ const (
 	stateTechnicalPause = "technical-pause"
 )
 
-func (r *Room) startGame(c *Client) {
+// startGame launches the game once every connected player is ready; the gamemaster may force it before.
+func (r *Room) startGame(c *Client, m Message) {
+	var d struct {
+		Force bool `json:"force"`
+	}
+	if !r.decode(c, m, &d) {
+		return
+	}
+	if r.state != stateReady && !d.Force {
+		r.sendError(c, "not-ready", "every connected player must be ready")
+		return
+	}
 	if r.loaded.Load() == nil {
 		r.sendError(c, "no-pack", "configure a pack first")
 		return

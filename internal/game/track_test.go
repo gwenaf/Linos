@@ -12,6 +12,7 @@ type trackStart struct {
 	Round        int             `json:"round"`
 	Media        string          `json:"media"`
 	PlaybackRate float64         `json:"playbackRate"`
+	Next         json.RawMessage `json:"next"`
 	OutroMedia   string          `json:"outroMedia"`
 	OutroStart   float64         `json:"outroStart"`
 	Guesses      json.RawMessage `json:"guesses"`
@@ -68,6 +69,9 @@ func TestTrackFlow(t *testing.T) {
 	json.Unmarshal(ts.Guesses, &guesses)
 	if len(guesses) != 1 || guesses[0].Answers[0] != "x" {
 		t.Fatalf("control guesses = %s, want answers", ts.Guesses)
+	}
+	if len(ts.Next) == 0 {
+		t.Fatal("control track-start has no next track, want the answers of track 2")
 	}
 
 	// The buzzer only opens once the host plays the media.
