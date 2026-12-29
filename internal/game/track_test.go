@@ -200,10 +200,13 @@ func TestMultipleGuesses(t *testing.T) {
 	send(r, alice, "buzz", nil)
 	expect(t, ctrl, "buzz-accepted", nil)
 	send(r, ctrl, "validate", obj{"correct": true, "guess": "Titre"})
-	var res answerResult
+	var res struct {
+		answerResult
+		Answers map[string]string
+	}
 	expect(t, ctrl, "answer-result", &res)
-	if res != (answerResult{"alice", "Titre", true, 50}) {
-		t.Fatalf("result = %+v, want alice Titre fixed 50", res)
+	if res.answerResult != (answerResult{"alice", "Titre", true, 50}) || res.Answers["Titre"] != "Take On Me" {
+		t.Fatalf("result = %+v, want alice Titre fixed 50, with the answer for the TV", res)
 	}
 
 	// A guess is still up: everyone, bob included, may buzz again.

@@ -248,3 +248,9 @@ export function AnswerClock({ total, since }: { total: number; since: number }) 
     </>
   )
 }
+
+// withZeros lists every team and solo player of the lobby in the scores, also those without a point yet.
+export function withZeros(scores: Record<string, number>, lobby: Data): Record<string, number> {
+  const units: string[] = [...lobby.teams, ...lobby.players.filter((p: Data) => !p.team).map((p: Data) => p.name)]
+  return { ...Object.fromEntries(units.map((u) => [u, 0])), ...scores }
+}

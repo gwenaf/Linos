@@ -311,7 +311,19 @@ func (r *Room) trackPayload(role string) map[string]any {
 	for i, g := range t.Guesses {
 		guesses[i] = publicGuess{g.Label, g.Type, g.Choices, g.ChoicesAt}
 	}
+	// The place of the track in its round: the items of a round follow each other in the playlist.
+	first, inRound := r.current, 0
+	for i, x := range r.playlist {
+		if x.round == it.round {
+			if inRound == 0 {
+				first = i
+			}
+			inRound++
+		}
+	}
 	public := map[string]any{
+		"roundTrack":  r.current - first + 1,
+		"roundTracks": inRound,
 		"index":       r.current,
 		"total":       len(r.playlist),
 		"round":       it.round,

@@ -1931,7 +1931,8 @@ body[data-turn='wait'] {
 }
 
 .hand .d {
-  font-size: min(16vh, 9vw);
+  overflow-wrap: anywhere;
+  font-size: min(14vh, var(--fit, 6vw));
   margin: 0.5rem 0;
 }
 
@@ -2215,8 +2216,10 @@ body[data-turn='wait'] {
   border: 2px solid var(--good);
 }
 
+/* The answer keeps its width ("a-ha" must not break); a long one wraps past half the row. */
 .found li b {
-  flex: 1;
+  max-width: 55%;
+  flex: 1 0 auto;
 }
 
 /* The tie draw: a strip of names spinning in a window, landing on the winner. */
@@ -3324,4 +3327,34 @@ body[data-turn='wait'] {
   .desk .ct-top-align {
     flex-wrap: wrap;
   }
+}
+
+/* TV track screen: the second line under the holder's name, a sound-only track without its empty
+   frame, the track clock hidden while a player answers, news shown over the bottom of the screen. */
+.hand .d.sub {
+  font-size: min(7vh, 3.6vw);
+}
+
+.host .board .no-picture .stage {
+  display: none;
+}
+
+.clock.held .countdown,
+.clock.held .eq {
+  visibility: hidden;
+}
+
+.host .banner.toast {
+  position: fixed;
+  bottom: 1.5rem;
+  left: 1rem;
+  right: 1rem;
+  z-index: 5;
+  margin: 0;
+  background: var(--bg);
+}
+
+.to-find li small {
+  font-weight: 400;
+  color: var(--muted);
 }

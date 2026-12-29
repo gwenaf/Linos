@@ -478,7 +478,7 @@ function Game() {
         <>
           <p class="trackline">
             <span>
-              Piste {t.index + 1} / {t.total}
+              Piste {t.roundTrack} / {t.roundTracks}
             </span>
             {live.value && (
               <span>
