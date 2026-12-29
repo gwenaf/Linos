@@ -408,6 +408,18 @@ small.inline {
   font-weight: 700;
 }
 
+/* Long team and player names are cut: the points and the rank stay on one line. */
+.phh .who {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.phh .pts {
+  white-space: nowrap;
+}
+
 .buzz {
   flex: 1;
   width: 100%;
