@@ -15,6 +15,8 @@ const (
 	trackLoading = "loading"
 	trackLive    = "live"
 	trackEnded   = "ended"
+	// trackRound: a round is announced, its first track waits for the gamemaster.
+	trackRound = "round"
 )
 
 // rules are the effective values for a track, after merging pack and round rules over the defaults.
@@ -260,16 +262,19 @@ func (r *Room) nextTrack() {
 		return
 	}
 	it := r.playlist[r.current]
-	if it.round >= 0 && it.round != prev {
-		r.picks = 0
-		r.broadcast(NewMessage("round-start", r.roundPayload()))
-	}
 	r.rules = it.rules
 	r.trackSeq = r.stamp()
 	r.turn = r.stamp()
 	r.owner, r.picker, r.wagers = it.owner, nil, nil
 	r.doubled = map[any]bool{}
 	r.holder, r.candidates, r.buzzOpen = nil, nil, false
+	if it.round >= 0 && it.round != prev {
+		// The round is announced: its first track waits for the gamemaster (skip).
+		r.picks = 0
+		r.trackState = trackRound
+		r.broadcast(NewMessage("round-start", r.roundPayload()))
+		return
+	}
 	r.prepareTrack()
 }
 
@@ -298,9 +303,25 @@ type publicGuess struct {
 	ChoicesAt float64  `json:"choicesAt,omitempty"`
 }
 
+// roundPayload announces the round: its name, its number of tracks and how its answers are given.
 func (r *Room) roundPayload() map[string]any {
-	i := r.playlist[r.current].round
-	return map[string]any{"index": i, "name": r.manifest().Rounds[i].Name}
+	it := r.playlist[r.current]
+	_, n := r.roundSpan()
+	return map[string]any{"index": it.round, "name": r.manifest().Rounds[it.round].Name, "tracks": n, "mode": it.rules.mode, "via": it.rules.via}
+}
+
+// roundSpan gives the first playlist index and the number of items of the current round: they follow each other.
+func (r *Room) roundSpan() (first, n int) {
+	round := r.playlist[r.current].round
+	for i, x := range r.playlist {
+		if x.round == round {
+			if n == 0 {
+				first = i
+			}
+			n++
+		}
+	}
+	return first, n
 }
 
 // trackPayload tells players what to guess, the host how to play the media, and control the answers too.
@@ -311,16 +332,7 @@ func (r *Room) trackPayload(role string) map[string]any {
 	for i, g := range t.Guesses {
 		guesses[i] = publicGuess{g.Label, g.Type, g.Choices, g.ChoicesAt}
 	}
-	// The place of the track in its round: the items of a round follow each other in the playlist.
-	first, inRound := r.current, 0
-	for i, x := range r.playlist {
-		if x.round == it.round {
-			if inRound == 0 {
-				first = i
-			}
-			inRound++
-		}
-	}
+	first, inRound := r.roundSpan()
 	public := map[string]any{
 		"roundTrack":  r.current - first + 1,
 		"roundTracks": inRound,
@@ -454,8 +466,13 @@ func (r *Room) trackEndPayload() map[string]any {
 	return end
 }
 
-// skip ends the current track if it started, and moves on; a pending theme pick or wager is dropped.
+// skip starts an announced round, or ends the current track if it started and moves on; a pending
+// theme pick or wager is dropped.
 func (r *Room) skip() {
+	if r.trackState == trackRound {
+		r.prepareTrack()
+		return
+	}
 	if r.trackState == trackLoading || r.trackState == trackLive {
 		r.endTrack("skipped")
 	}

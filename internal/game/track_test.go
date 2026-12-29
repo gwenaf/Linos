@@ -258,8 +258,11 @@ func TestRounds(t *testing.T) {
 	send(r, ctrl, "start-game", nil)
 
 	type roundStart struct {
-		Index int    `json:"index"`
-		Name  string `json:"name"`
+		Index  int    `json:"index"`
+		Name   string `json:"name"`
+		Tracks int    `json:"tracks"`
+		Mode   string `json:"mode"`
+		Via    string `json:"via"`
 	}
 	var game struct {
 		Tracks int `json:"tracks"`
@@ -271,9 +274,14 @@ func TestRounds(t *testing.T) {
 	for i, name := range []string{"Seq", "Rand", "English"} {
 		var rs roundStart
 		expect(t, ctrl, "round-start", &rs)
-		if rs != (roundStart{i, name}) {
-			t.Fatalf("round-start = %+v, want %d %s", rs, i, name)
+		if rs != (roundStart{i, name, 1, "buzz", "oral"}) {
+			t.Fatalf("round-start = %+v, want %d %s, one track, buzz and oral", rs, i, name)
 		}
+		// The round waits for the gamemaster: a reloaded page finds it announced, with no track yet.
+		if _, s := rejoin(t, r, RoleControl, nil); s.TrackState != trackRound || s.Track != nil {
+			t.Fatalf("snapshot of an announced round = %+v", s)
+		}
+		send(r, ctrl, "skip", nil)
 		var ts struct {
 			trackStart
 			Duration float64 `json:"duration"`

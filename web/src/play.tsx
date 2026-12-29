@@ -1,7 +1,7 @@
 import { computed, effect, signal } from '@preact/signals'
 import { useState } from 'preact/hooks'
 import { connect, store, type Data } from './ws'
-import { AnswerClock, Answers, Banner, Glyph, Results, TimeBar, chooserName, scoreKey, scoreTable, setTeams, unitName } from './ui'
+import { AnswerClock, Answers, Banner, Glyph, Results, TimeBar, chooserName, scoreKey, scoreTable, followRoundIntro, howToAnswer, roundIntro, setTeams, unitName } from './ui'
 
 const TOKEN = 'linos-player'
 // A reconnection invite (QR code shown by control) replaces a lost token, once.
@@ -182,6 +182,7 @@ conn.on('game-start', (d) => {
 })
 conn.on('track-start', (d) => {
   track.value = d
+  notice.value = ''
   ended.value = null
   holder.value = null
   canBuzz.value = false
@@ -198,6 +199,7 @@ conn.on('track-start', (d) => {
   clockSince = null
 })
 conn.on('timer-start', () => (live.value = true))
+followRoundIntro(conn)
 conn.on('buzz-available', () => {
   canBuzz.value = true
   buzzNote.value = ''
@@ -305,7 +307,7 @@ function Header() {
         {mine?.team ? `${mine.team} · ${me.value}` : me.value}
       </span>
       <span class="pts">
-        {score} pts{Object.keys(scores.value).length > 1 && ` · ${rank}${rank === 1 ? 'er' : 'e'}`}
+        {score} pts{Object.values(scores.value).some((s) => s !== 0) && ` · ${rank}${rank === 1 ? 'er' : 'e'}`}
       </span>
     </header>
   )
@@ -343,8 +345,10 @@ function Lobby() {
     <>
       <Header />
       {results.value && <Results data={results.value} />}
-      <h1 class="d">Ça va commencer</h1>
-      <p class="lead">Regardez le grand écran. Le maître du jeu lance dès que tout le monde est prêt.</p>
+      <h1 class="d">{results.value ? 'Partie terminée' : 'Ça va commencer'}</h1>
+      <p class="lead">
+        {results.value ? 'Restez pour la suivante : dites quand vous êtes prêt.' : 'Regardez le grand écran. Le maître du jeu lance dès que tout le monde est prêt.'}
+      </p>
       {lobby.value.teams.length > 0 && (
         <div class="team-choice">
           {lobby.value.teams.map((t: string) => (
@@ -414,6 +418,23 @@ function Game() {
   const toFind: string[] = ended.value ? [] : (t?.guesses ?? []).map((g: Data) => g.label).filter((l: string) => !done.value.includes(l))
   const played = clockNow()
   const locked = lockedUntil.value - played
+  const intro = roundIntro.value
+  // A round is announced: nothing of the previous track stays on screen.
+  if (intro)
+    return (
+      <>
+        <Header />
+        {paused.value && <h1 class="d">Pause</h1>}
+        <p class="lead">
+          Manche {intro.index + 1} · {intro.tracks} piste{intro.tracks > 1 ? 's' : ''}
+        </p>
+        <h1 class="d">{intro.name}</h1>
+        <p>
+          <b>{howToAnswer(intro)}</b>
+        </p>
+        <p class="lead">Le maître du jeu lance la manche.</p>
+      </>
+    )
   return (
     <>
       <Header />

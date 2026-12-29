@@ -1,7 +1,7 @@
 import { computed, effect, signal } from '@preact/signals'
 import { useEffect, useMemo, useRef } from 'preact/hooks'
 import { connect, type Data } from './ws'
-import { AnswerClock, Banner, Glyph, IMAGE, Qr, Scores, Stage, TimeBar, VIDEO, withZeros, effectsAt, finalEffects, outroVolume, whenLoaded, scoreKey, scoreTable, setTeams, chooserName, unitName } from './ui'
+import { AnswerClock, Banner, Glyph, IMAGE, Qr, Scores, Stage, TimeBar, VIDEO, followRoundIntro, howToAnswer, roundIntro, withZeros, effectsAt, finalEffects, outroVolume, whenLoaded, scoreKey, scoreTable, setTeams, chooserName, unitName } from './ui'
 
 const conn = connect('host')
 
@@ -243,7 +243,12 @@ export default function Host() {
       )}
       {banner.value && <p class="banner toast">{banner.value}</p>}
       {tiebreak.value && <p class="banner">Mort subite : {tiebreak.value.join(' contre ')}</p>}
-      {roundEnd.value && !pick.value && !wagerRequest.value ? (
+      {roundIntro.value ? (
+        <>
+          {roundEnd.value ? <Ranking data={roundEnd.value} /> : <TvBar middle={<span class="cap">{title.value}</span>} />}
+          <RoundIntro d={roundIntro.value} after={!!roundEnd.value} />
+        </>
+      ) : roundEnd.value && !pick.value && !wagerRequest.value ? (
         <Ranking data={roundEnd.value} />
       ) : pick.value ? (
         <ThemePick />
@@ -268,6 +273,22 @@ function TvBar({ middle, right, warn }: { middle?: preact.ComponentChildren; rig
       {middle}
       <strong>{right}</strong>
     </header>
+  )
+}
+
+followRoundIntro(conn)
+
+// RoundIntro announces a round and how its answers are given; the gamemaster starts it.
+function RoundIntro({ d, after }: { d: Data; after: boolean }) {
+  return (
+    <div class={after ? 'intro round-intro after' : 'intro round-intro'}>
+      <p class="cap muted">
+        {after ? 'Manche suivante' : `Manche ${d.index + 1}${roundNames.value.length ? ` / ${roundNames.value.length}` : ''}`} · {d.tracks} piste{d.tracks > 1 ? 's' : ''}
+      </p>
+      <p class="d">{d.name}</p>
+      <p class="cap">{howToAnswer(d)}</p>
+      <p class="muted">Le maître du jeu lance la manche</p>
+    </div>
   )
 }
 

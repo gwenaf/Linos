@@ -1,7 +1,7 @@
 import { computed, effect, signal } from '@preact/signals'
 import type { ComponentChildren } from 'preact'
 import { connect, hostRights, onHostMachine, store, type Data } from './ws'
-import { AnswerClock, Glyph, Results, TimeBar, chooserName, scoreKey, scoreTable, setTeams, unitName, withZeros } from './ui'
+import { AnswerClock, Glyph, Results, TimeBar, chooserName, scoreKey, scoreTable, followRoundIntro, howToAnswer, roundIntro, setTeams, unitName, withZeros } from './ui'
 
 const MASTER_TOKEN = 'linos-master'
 const invite = new URLSearchParams(location.search).get('invite')
@@ -229,6 +229,7 @@ conn.on('game-start', () => {
   logEvent('Partie lancée', 'mu')
 })
 conn.on('round-start', (d) => (round.value = d))
+followRoundIntro(conn)
 conn.on('track-start', (d) => {
   track.value = d
   trackEnded.value = false
@@ -326,7 +327,7 @@ addEventListener('keydown', (e) => {
     else if (k === 't') validate(g.map((x: Data) => x.label))
     else if (k === 'm') validate([])
     else if (g[+k - 1]) toggle(g[+k - 1].label)
-  } else if (k === 'enter' && t && trackEnded.value && !pick.value && !wagerRequest.value) conn.send('skip')
+  } else if (k === 'enter' && (roundIntro.value || (t && trackEnded.value && !pick.value && !wagerRequest.value))) conn.send('skip')
   else if (k === 's') conn.send('skip')
   else if (k === 'p' && state.value === 'in-progress') conn.send('pause')
   else return
@@ -921,6 +922,7 @@ function Game() {
     </>
   )
   if (p) return <Paused p={p} />
+  if (roundIntro.value) return <RoundIntro d={roundIntro.value}>{notes}</RoundIntro>
   if (pick.value) return <Pick>{notes}</Pick>
   if (wagerRequest.value) return <Wager>{notes}</Wager>
   if (!t) return <p class="note">La partie commence…</p>
@@ -929,6 +931,25 @@ function Game() {
     <>
       {notes}
       <Playing t={t} />
+    </>
+  )
+}
+
+// RoundIntro is a round announced on the TV and the phones: the gamemaster starts it when the room is ready.
+function RoundIntro({ d, children }: { d: Data; children: ComponentChildren }) {
+  return (
+    <>
+      <span class="lab">
+        Manche {d.index + 1} · {d.tracks} piste{d.tracks > 1 ? 's' : ''}
+      </span>
+      {children}
+      <h1 class="d ct-title">{d.name}</h1>
+      <p>{howToAnswer(d)}. La manche est annoncée sur l'écran de jeu et les téléphones.</p>
+      <Foot note="lance la première piste de la manche">
+        <button class="primary" onClick={() => conn.send('skip')}>
+          Lancer la manche → <span class="kbd">Entrée</span>
+        </button>
+      </Foot>
     </>
   )
 }

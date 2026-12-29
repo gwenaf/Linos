@@ -202,6 +202,10 @@ func launch(t *testing.T, r *Room, configure obj, players ...*testClient) (ctrl,
 	expectState(t, ctrl, stateReady)
 	send(r, ctrl, "start-game", nil)
 	expect(t, ctrl, "game-start", nil)
+	// A pack with rounds announces the first one: the gamemaster starts it.
+	if len(r.manifest().Rounds) > 0 {
+		send(r, ctrl, "skip", nil)
+	}
 	return ctrl, host
 }
 

@@ -215,6 +215,7 @@ func TestJokersAndWagers(t *testing.T) {
 	// Final: everyone bets up to their score before the track starts.
 	send(r, ctrl, "skip", nil)
 	expect(t, ctrl, "round-end", nil)
+	send(r, ctrl, "skip", nil) // the final is announced: the gamemaster starts it
 	var wager struct {
 		Limits []struct {
 			Name   string
@@ -287,6 +288,7 @@ func TestEliminationEndsTheGame(t *testing.T) {
 		t.Fatalf("eliminated = %+v, want bob (tied with carol, first by name)", out)
 	}
 
+	send(r, ctrl, "skip", nil) // the next round is announced: the gamemaster starts it
 	playTrack(t, r, ctrl, host)
 	send(r, bob, "buzz", nil)
 	expectError(t, bob, "not-allowed")

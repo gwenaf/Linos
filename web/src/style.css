@@ -3436,3 +3436,35 @@ body[data-turn='wait'] {
     display: none;
   }
 }
+
+/* TV: a round announced under the ranking of the round before it. */
+.round-intro.after {
+  padding-block: 2vh 0;
+  border-top: 2px solid var(--line);
+}
+
+.round-intro.after .d {
+  font-size: min(9vh, 5vw);
+  margin-block: 0.5rem;
+}
+
+/* Small phones: the verdict and the titles shrink, the answer form stays in view. */
+@media (max-height: 640px) {
+  .result {
+    padding: 0.8rem 1rem;
+    margin-block: 0.5rem;
+  }
+
+  .result .d {
+    font-size: 2.2rem;
+  }
+
+  .result p {
+    padding-top: 0.4rem;
+  }
+
+  .play h1.d {
+    font-size: 2.2rem;
+    margin-block: 0.8rem 0.5rem;
+  }
+}

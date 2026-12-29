@@ -1,3 +1,4 @@
+import { signal } from '@preact/signals'
 import type { RefObject } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import type { Data } from './ws'
@@ -254,3 +255,17 @@ export function withZeros(scores: Record<string, number>, lobby: Data): Record<s
   const units: string[] = [...lobby.teams, ...lobby.players.filter((p: Data) => !p.team).map((p: Data) => p.name)]
   return { ...Object.fromEntries(units.map((u) => [u, 0])), ...scores }
 }
+
+/** roundIntro is the round being announced, until the gamemaster starts it (first track, theme pick or wagers). */
+export const roundIntro = signal<Data | null>(null)
+
+/** followRoundIntro keeps roundIntro in step with the server, on every screen. */
+export function followRoundIntro(conn: { on: (type: string, handler: (d: Data) => void) => void }) {
+  conn.on('state', (d) => (roundIntro.value = d.trackState === 'round' ? d.round : null))
+  conn.on('round-start', (d) => (roundIntro.value = d))
+  for (const over of ['track-start', 'theme-pick-request', 'wager-request', 'game-end']) conn.on(over, () => (roundIntro.value = null))
+}
+
+/** howToAnswer tells the players, in a line, how the answers of a round are given. */
+export const howToAnswer = (d: Data) =>
+  d.mode === 'simultaneous' ? 'Tout le monde répond sur son téléphone' : d.via === 'device' ? 'Buzzez, puis répondez sur votre téléphone' : 'Buzzez, puis répondez à voix haute'
