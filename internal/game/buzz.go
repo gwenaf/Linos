@@ -1,6 +1,7 @@
 package game
 
 import (
+	"fmt"
 	"log/slog"
 	mrand "math/rand/v2"
 	"slices"
@@ -184,7 +185,12 @@ func (r *Room) resolveAnswer(found []*pack.Guess, whole bool) {
 		label = labels[0]
 	}
 	slog.Info("answer resolved", "player", p.name, "guesses", labels, "correct", correct, "points", points, "ownerLoss", loss)
-	result := map[string]any{"name": p.name, "guess": label, "guesses": labels, "correct": correct, "points": points}
+	// The answers found are told to everyone: the TV shows them while the rest is still to find.
+	answers := map[string]string{}
+	for _, g := range found {
+		answers[g.Label] = answerText(g)
+	}
+	result := map[string]any{"name": p.name, "guess": label, "guesses": labels, "answers": answers, "correct": correct, "points": points}
 	if p.team != nil {
 		result["team"] = p.team.name
 	}
@@ -215,6 +221,14 @@ func (r *Room) resolveAnswer(found []*pack.Guess, whole bool) {
 		}
 		r.openBuzz()
 	}
+}
+
+// answerText is the answer of a guess as shown on screen: the first accepted text, or the choice or number.
+func answerText(g *pack.Guess) string {
+	if g.Type == "text" {
+		return g.Answers[0]
+	}
+	return fmt.Sprint(g.Answer)
 }
 
 var refusals = map[string]string{

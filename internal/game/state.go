@@ -88,6 +88,10 @@ func (r *Room) resume() {
 
 // connectionsChanged refreshes the lobby, or pauses and resumes a running game as the host or players come and go.
 func (r *Room) connectionsChanged() {
+	if slices.Contains(runningStates, r.state) {
+		// Control follows who is connected during a game too.
+		r.sendToControls(NewMessage("lobby-update", r.lobbyPayload()))
+	}
 	switch r.state {
 	case stateLobby, stateReady:
 		r.broadcastLobby()

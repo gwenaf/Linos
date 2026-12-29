@@ -37,6 +37,8 @@ func (r *Room) snapshot(c *Client) map[string]any {
 	}
 
 	switch r.trackState {
+	case trackRound:
+		return s
 	case trackPicking:
 		s["pick"] = r.pickPayload()
 		return s

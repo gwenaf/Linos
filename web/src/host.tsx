@@ -1,7 +1,7 @@
 import { computed, effect, signal } from '@preact/signals'
 import { useEffect, useMemo, useRef } from 'preact/hooks'
 import { connect, type Data } from './ws'
-import { AnswerClock, Banner, Glyph, Qr, Stage, TimeBar, effectsAt, finalEffects, outroVolume, whenLoaded, scoreKey, scoreTable, setTeams, chooserName, unitName } from './ui'
+import { AnswerClock, Banner, Glyph, IMAGE, Qr, Scores, Stage, TimeBar, VIDEO, followRoundIntro, howToAnswer, roundIntro, withZeros, effectsAt, finalEffects, outroVolume, whenLoaded, scoreKey, scoreTable, setTeams, chooserName, unitName } from './ui'
 
 const conn = connect('host')
 
@@ -31,7 +31,7 @@ const drawing = signal<string[] | null>(null)
 let drawTimer: ReturnType<typeof setTimeout> | undefined
 const answeredBy = signal<string[]>([])
 // Who found each guess of this track, and the wrong answers, for the track end.
-const foundBy = signal<Record<string, Data>>({})
+const foundBy = signal<Record<string, Data[]>>({})
 const misses = signal<Data[]>([])
 // Teams locked out after a wrong answer, until a track time.
 const lockedUntil = signal<Record<string, number>>({})
@@ -41,6 +41,12 @@ const wagerRequest = signal<Data>(null)
 const roundEnd = signal<Data>(null)
 const tiebreak = signal<string[] | null>(null)
 const banner = signal('')
+// A banner is news: it leaves by itself.
+let bannerTimer: ReturnType<typeof setTimeout> | undefined
+effect(() => {
+  clearTimeout(bannerTimer)
+  if (banner.value) bannerTimer = setTimeout(() => (banner.value = ''), 6000)
+})
 // Index of a track the server already started before this page joined: no media-started to send, seek instead.
 let startedBefore = -1
 
@@ -99,8 +105,8 @@ conn.on('theme-pick-request', (d) => {
   track.value = null
 })
 conn.on('theme-picked', (d) => {
+  banner.value = `Thème ${pick.value?.themes.find((th: Data) => th.id === d.theme)?.name ?? d.theme}, choisi par ${unitName(d)}`
   pick.value = null
-  banner.value = `Thème ${d.theme}, choisi par ${unitName(d)}`
 })
 conn.on('wager-request', (d) => {
   wagerRequest.value = d
@@ -177,7 +183,7 @@ conn.on('answer-result', (d) => {
   verdict.value = d
   if (d.correct) {
     const found = { ...foundBy.value }
-    ;(d.guesses?.length ? d.guesses : [d.guess]).forEach((g: string, i: number) => (found[g] = { ...d, points: i === 0 ? d.points : 0 }))
+    ;(d.guesses?.length ? d.guesses : [d.guess]).forEach((g: string, i: number) => (found[g] = [{ ...d, answer: d.answers?.[g], points: i === 0 ? d.points : 0 }]))
     foundBy.value = found
   } else misses.value = [...misses.value, d]
   clearTimeout(verdictTimer)
@@ -185,6 +191,18 @@ conn.on('answer-result', (d) => {
 })
 conn.on('lockout', (d) => (lockedUntil.value = { ...lockedUntil.value, [unitName(d)]: clockNow() + d.duration }))
 conn.on('track-end', (d) => {
+  // Answers typed on phones stay hidden during the track: the end tells who found what.
+  const found: Record<string, Data[]> = { ...foundBy.value }
+  const wrong: Record<string, Data> = {}
+  for (const r of d.results ?? []) {
+    const u = r.team ?? r.name
+    if (r.correct) found[r.guess] = [...(found[r.guess] ?? []), r]
+    else wrong[u] = { ...r, points: (wrong[u]?.points ?? 0) + r.points }
+  }
+  if (d.results) {
+    foundBy.value = found
+    misses.value = Object.values(wrong)
+  }
   ended.value = d
   holder.value = null
 })
@@ -199,6 +217,10 @@ conn.on('game-end', (d) => {
   results.value = d
   track.value = null
   live.value = false
+  // The podium replaces whatever was pending: a theme pick, wagers, the last round's ranking.
+  pick.value = null
+  wagerRequest.value = null
+  roundEnd.value = null
 })
 
 export default function Host() {
@@ -219,9 +241,14 @@ export default function Host() {
           <p class="cap">Le maître du jeu reprend la partie</p>
         </div>
       )}
-      {banner.value && <p class="banner">{banner.value}</p>}
+      {banner.value && <p class="banner toast">{banner.value}</p>}
       {tiebreak.value && <p class="banner">Mort subite : {tiebreak.value.join(' contre ')}</p>}
-      {roundEnd.value && !pick.value && !wagerRequest.value ? (
+      {roundIntro.value ? (
+        <>
+          {roundEnd.value ? <Ranking data={roundEnd.value} /> : <TvBar middle={<span class="cap">{title.value}</span>} />}
+          <RoundIntro d={roundIntro.value} after={!!roundEnd.value} />
+        </>
+      ) : roundEnd.value && !pick.value && !wagerRequest.value ? (
         <Ranking data={roundEnd.value} />
       ) : pick.value ? (
         <ThemePick />
@@ -246,6 +273,22 @@ function TvBar({ middle, right, warn }: { middle?: preact.ComponentChildren; rig
       {middle}
       <strong>{right}</strong>
     </header>
+  )
+}
+
+followRoundIntro(conn)
+
+// RoundIntro announces a round and how its answers are given; the gamemaster starts it.
+function RoundIntro({ d, after }: { d: Data; after: boolean }) {
+  return (
+    <div class={after ? 'intro round-intro after' : 'intro round-intro'}>
+      <p class="cap muted">
+        {after ? 'Manche suivante' : `Manche ${d.index + 1}${roundNames.value.length ? ` / ${roundNames.value.length}` : ''}`} · {d.tracks} piste{d.tracks > 1 ? 's' : ''}
+      </p>
+      <p class="d">{d.name}</p>
+      <p class="cap">{howToAnswer(d)}</p>
+      <p class="muted">Le maître du jeu lance la manche</p>
+    </div>
   )
 }
 
@@ -496,11 +539,13 @@ function Verdict({ d }: { d: Data }) {
 
 // Roulette spins a strip of the tied names and lands on the winner, the holder.
 function Roulette({ names, winner, seconds }: { names: string[]; winner: string; seconds: number }) {
+  // The longest name sets the size: every name stays on one row of the strip.
+  const longest = Math.max(...names.map((n) => n.length))
   const strip = [...Array.from({ length: 12 }, (_, i) => names[i % names.length]), winner]
   return (
     <div class="roulette">
       <p>{names.length} buzz en même temps : Linos tire au sort…</p>
-      <div class="window">
+      <div class="window" style={{ fontSize: `min(20vh, ${150 / longest}vw)` }}>
         <ul class="strip d" style={{ '--rows': strip.length, '--spin': `${seconds}s` }}>
           {strip.map((n, i) => (
             <li key={i}>{n}</li>
@@ -529,6 +574,9 @@ function TrackView() {
   const steps: Data[] = t.reveal ?? []
   const stepsShown = ended.value ? steps.length : steps.filter((s) => s.at <= elapsed.value).length
   const locked = Object.entries(lockedUntil.value).filter(([, until]) => until > elapsed.value)
+  // A track with nothing to look at (sound only) leaves its half of the screen to the standings.
+  const picture = VIDEO.test(src) || IMAGE.test(src) || !!effects.image
+  const holding = !!holder.value && !drawing.value
 
   const reportStarted = () => {
     if (reported.current === t.index) return
@@ -593,25 +641,26 @@ function TrackView() {
       <TvBar
         warn={!!drawing.value}
         middle={drawing.value ? <span class="tag fill-warn">Égalité de buzz</span> : roundLabel()}
-        right={`Piste ${t.index + 1} / ${t.total}`}
+        right={`Piste ${t.roundTrack} / ${t.roundTracks}`}
       />
       {holder.value && drawing.value && <Roulette key={holderSince} names={drawing.value} winner={holder.value.name} seconds={holder.value.draw} />}
-      {holder.value && !drawing.value && (
-        <div class="hand">
-          <p class="d">{holder.value.name}</p>
-          {holder.value.team && (
-            <p class="cap">
-              <Glyph team={holder.value.team} />
-              {holder.value.team}
-            </p>
-          )}
-          <p class="d">{t.via === 'device' ? 'répond sur son téléphone' : 'a la main !'}</p>
-          {auto.value && <AnswerClock key={holderSince} total={holder.value.answerTime} since={holderSince} />}
-        </div>
-      )}
       {verdict.value && <Verdict d={verdict.value} />}
       <div class="board">
-        <div>
+        <div class={picture ? '' : 'no-picture'}>
+          {/* The holder shows in the left column: what is to find stays where it is. */}
+          {holding && (
+            <div class="hand" style={{ '--fit': `${70 / Math.max(11, holder.value.name.length)}vw` }}>
+              <p class="d">{holder.value.name}</p>
+              {holder.value.team && (
+                <p class="cap">
+                  <Glyph team={holder.value.team} />
+                  {holder.value.team}
+                </p>
+              )}
+              <p class="d sub">{t.via === 'device' ? 'répond sur son téléphone' : 'a la main !'}</p>
+              {auto.value && <AnswerClock key={holderSince} total={holder.value.answerTime} since={holderSince} />}
+            </div>
+          )}
           <Stage
             key={`${t.index}${outroFile ? '-outro' : ''}`}
             src={src}
@@ -633,6 +682,12 @@ function TrackView() {
             </p>
           )}
           {ended.value && <TrackPoints />}
+          {(ended.value || !picture) && !holding && (
+            <>
+              <p class="cap muted">Classement</p>
+              <Scores scores={withZeros(scores.value, lobby.value)} />
+            </>
+          )}
         </div>
         <div>
           {t.owner && (
@@ -658,7 +713,7 @@ function TrackView() {
               <p>
                 {t.mode === 'buzz' && clockRunning.value && !holder.value && <span class="tag fill-good">✓ Buzz ouverts</span>}
               </p>
-              <div class="clock">
+              <div class={holder.value ? 'clock held' : 'clock'}>
                 <span class="d countdown">{Math.max(0, Math.ceil(t.duration - elapsed.value))}</span>
                 {clockRunning.value && (
                   <span class="eq" aria-hidden="true">
@@ -681,10 +736,11 @@ function TrackView() {
             <>
               <ul class="to-find">
                 {t.guesses.map((g: Data) => {
-                  const f = foundBy.value[g.label]
+                  const f = foundBy.value[g.label]?.[0]
                   return (
                     <li key={g.label} class={f ? 'yes' : ''}>
-                      {f ? `✓ ${g.label} : ${f.name}` : `${g.label} ?`}
+                      {f ? `✓ ${g.label} : ${f.answer ?? ''}` : `${g.label} ?`}
+                      {f && <small> {f.team ?? f.name}</small>}
                     </li>
                   )
                 })}
@@ -723,16 +779,20 @@ function TrackAnswers({ guesses }: { guesses: Data[] }) {
     <>
       <ul class="found">
         {guesses.map((g) => {
-          const f = foundBy.value[g.label]
+          const fs = foundBy.value[g.label] ?? []
           return (
-            <li key={g.label} class={f ? 'yes' : ''}>
-              <span class={f ? 'good' : 'muted'}>{f ? '✓' : '–'}</span>
+            <li key={g.label} class={fs.length ? 'yes' : ''}>
+              <span class={fs.length ? 'good' : 'muted'}>{fs.length ? '✓' : '–'}</span>
               <span class="cap muted">{g.label}</span>
               <b>{g.type === 'text' ? g.answers[0] : String(g.answer)}</b>
-              {f ? (
+              {fs.length ? (
                 <span>
-                  <Glyph team={f.team} />
-                  {f.name} {f.points > 0 && <b class="good">+{f.points}</b>}
+                  {fs.map((f) => (
+                    <span key={f.name}>
+                      <Glyph team={f.team} />
+                      {f.name} {f.points > 0 && <b class="good">+{f.points}</b>}{' '}
+                    </span>
+                  ))}
                 </span>
               ) : (
                 <span class="muted">personne</span>
@@ -759,7 +819,7 @@ function TrackAnswers({ guesses }: { guesses: Data[] }) {
 // TrackPoints sums what each team won on this track.
 function TrackPoints() {
   const won: Record<string, number> = {}
-  for (const d of [...Object.values(foundBy.value), ...misses.value]) won[d.team ?? d.name] = (won[d.team ?? d.name] ?? 0) + (d.points ?? 0)
+  for (const d of [...Object.values(foundBy.value).flat(), ...misses.value]) won[d.team ?? d.name] = (won[d.team ?? d.name] ?? 0) + (d.points ?? 0)
   const rows = Object.entries(won).filter(([, p]) => p !== 0)
   if (rows.length === 0) return null
   return (

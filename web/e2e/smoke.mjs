@@ -182,6 +182,10 @@ try {
   // The TV must be the visible tab: browsers defer loading media in background tabs.
   await host.bringToFront()
   await click(control, 'Lancer la partie')
+  // The first round is announced on the TV and the phone: the gamemaster starts it.
+  await expectText(host, 'Le maître du jeu lance la manche')
+  await expectText(phone, 'Le maître du jeu lance la manche')
+  await click(control, 'Lancer la manche')
   await expectText(host, 'Piste 1 / 2')
   await until(phone, () => !!document.querySelector('button.buzz:not([disabled])'))
   // The buzzer reacts on pointerdown; a real click would wait for the background tab to paint.

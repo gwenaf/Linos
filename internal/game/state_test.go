@@ -185,6 +185,17 @@ func TestPlayerLeavingDoesNotPauseByDefault(t *testing.T) {
 	bob := newPlayer(t, r, "bob")
 	ctrl, host := startGame(t, r, alice, bob)
 	r.Disconnect(bob.Client)
+	// Control is told all the same, to show who is away.
+	var l struct {
+		Players []struct {
+			Name      string
+			Connected bool
+		}
+	}
+	expect(t, ctrl, "lobby-update", &l)
+	if l.Players[1].Name != "bob" || l.Players[1].Connected {
+		t.Fatalf("lobby-update = %+v, want bob disconnected", l)
+	}
 	expectNo(t, r, ctrl, "game-paused")
 	r.Disconnect(host.Client)
 	var paused gamePaused

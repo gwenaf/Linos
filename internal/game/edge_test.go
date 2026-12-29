@@ -140,6 +140,7 @@ func TestEliminationBounds(t *testing.T) {
 	expect(t, ctrl, "round-end", nil)
 	expectNo(t, r, ctrl, "eliminated")
 
+	send(r, ctrl, "skip", nil) // R2 is announced: the gamemaster starts it
 	playTrack(t, r, ctrl, host)
 	send(r, ctrl, "skip", nil)
 	var out struct{ Units []unitMsg }

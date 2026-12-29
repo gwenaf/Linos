@@ -1,7 +1,7 @@
 import { computed, effect, signal } from '@preact/signals'
 import type { ComponentChildren } from 'preact'
 import { connect, hostRights, onHostMachine, store, type Data } from './ws'
-import { AnswerClock, Glyph, Results, TimeBar, chooserName, scoreKey, scoreTable, setTeams, unitName } from './ui'
+import { AnswerClock, Glyph, Results, TimeBar, chooserName, scoreKey, scoreTable, followRoundIntro, howToAnswer, roundIntro, setTeams, unitName, withZeros } from './ui'
 
 const MASTER_TOKEN = 'linos-master'
 const invite = new URLSearchParams(location.search).get('invite')
@@ -43,6 +43,11 @@ const controlMode = signal('master')
 const pauseOnLeave = signal(false)
 // holderSince starts the holder's answer countdown, shown here only: the gamemaster decides when to stop it.
 let holderSince = performance.now()
+// drawing holds the names tied on a buzz while the TV draws among them: no verdict before it lands.
+const drawing = signal<string[] | null>(null)
+let drawTimer: ReturnType<typeof setTimeout> | undefined
+// adjusting is the team or player whose score the gamemaster is correcting.
+const adjusting = signal('')
 // Answers typed on phones: the holder's pending answer (buzz mode) and everything answered (simultaneous mode).
 const holderAnswer = signal<Data>(null)
 // checked holds the guesses the gamemaster ticks as found in the holder's answer.
@@ -168,6 +173,12 @@ conn.on('tiebreak', (d) => {
   logEvent(`Mort subite : ${units.join(' contre ')}`, 'warn')
 })
 conn.on('lobby-update', (d) => {
+  // During a game, a player leaving or coming back is logged: no lobby list shows it.
+  if (!inLobby())
+    for (const p of d.players) {
+      const was = lobby.value.players.find((q: Data) => q.name === p.name)
+      if (was && was.connected !== p.connected) logEvent(p.connected ? `${p.name} est revenu` : `${p.name} est déconnecté`, p.connected ? 'mu' : 'warn')
+    }
   lobby.value = d
   setTeams(d.teams)
   state.value = d.state
@@ -218,6 +229,7 @@ conn.on('game-start', () => {
   logEvent('Partie lancée', 'mu')
 })
 conn.on('round-start', (d) => (round.value = d))
+followRoundIntro(conn)
 conn.on('track-start', (d) => {
   track.value = d
   trackEnded.value = false
@@ -238,6 +250,9 @@ conn.on('timer-start', () => (live.value = true))
 conn.on('buzz-accepted', (d) => {
   holder.value = d
   holderSince = performance.now() + (d.draw ?? 0) * 1000
+  clearTimeout(drawTimer)
+  drawing.value = d.draw ? d.candidates : null
+  drawTimer = setTimeout(() => (drawing.value = null), (d.draw ?? 0) * 1000)
   holderAnswer.value = null
   checked.value = []
   if ((d.candidates ?? []).length > 1) logEvent(`Égalité de buzz : ${d.candidates.join(', ')} — tirage`, 'warn')
@@ -305,13 +320,14 @@ addEventListener('keydown', (e) => {
   else if (paused.value) {
     if (k !== 'enter') return
     conn.send('resume')
-  } else if (holder.value && master() && t && !trackEnded.value && /^([1-9]|enter|t|m)$/.test(k)) {
+  } else if (holder.value && !drawing.value && master() && t && !trackEnded.value && /^([1-9]|enter|t|m)$/.test(k)) {
     const g = remaining(t)
-    if (k === 'enter') validate(checked.value)
+    // Enter also moves on and resumes: with nothing ticked it must not fail the player.
+    if (k === 'enter') checked.value.length && validate(checked.value)
     else if (k === 't') validate(g.map((x: Data) => x.label))
     else if (k === 'm') validate([])
     else if (g[+k - 1]) toggle(g[+k - 1].label)
-  } else if (k === 'enter' && t && trackEnded.value && !pick.value && !wagerRequest.value) conn.send('skip')
+  } else if (k === 'enter' && (roundIntro.value || (t && trackEnded.value && !pick.value && !wagerRequest.value))) conn.send('skip')
   else if (k === 's') conn.send('skip')
   else if (k === 'p' && state.value === 'in-progress') conn.send('pause')
   else return
@@ -346,6 +362,7 @@ export default function Control() {
 function Top() {
   const c = configured.value
   const game = !inLobby()
+  const off: string[] = lobby.value.players.filter((p: Data) => !p.connected).map((p: Data) => p.name)
   const sub = c && [c.title || c.pack, lobby.value.teams.length ? 'en équipes' : 'chacun pour soi', master() ? 'maître du jeu' : 'automatique']
   return (
     <header class="ct-top">
@@ -355,6 +372,11 @@ function Top() {
         <b>Régie</b>
         {game && sub && <span class="mu ct-sub">· {sub.join(' · ')}</span>}
         <span class="spacer" />
+        {game && off.length > 0 && (
+          <span class="t warn">
+            ⚠ {off.length} déconnecté{off.length > 1 ? 's' : ''} : {off.join(', ')}
+          </span>
+        )}
         {conn.connected.value ? <span class="t good">✓ Connecté</span> : <span class="t warn">↻ Reconnexion…</span>}
         {isLocalPage && (
           <button class="sm" onClick={openHost}>
@@ -813,7 +835,7 @@ function NetworkHelp() {
 
 // Side is the column beside the game: scores with what the last track changed, the journal, and the game actions.
 function Side() {
-  const rows = Object.entries(scores.value).sort((a, b) => b[1] - a[1])
+  const rows = Object.entries(withZeros(scores.value, lobby.value)).sort((a, b) => b[1] - a[1])
   const teams: string[] = lobby.value.teams
   return (
     <aside class="ct-side">
@@ -822,7 +844,7 @@ function Side() {
           <h2 class="lab">Scores</h2>
           <span class="note">dernière piste</span>
         </div>
-        {rows.length === 0 && <p class="note">Aucun point pour l'instant.</p>}
+
         <ol class="ct-scores">
           {rows.map(([name, score], i) => {
             const d = score - (before.value[name] ?? 0)
@@ -836,6 +858,26 @@ function Side() {
                 </span>
                 <span class={d > 0 ? 'good' : d < 0 ? 'bad' : 'mu'}>{d ? signed(d) : '·'}</span>
                 <b>{score}</b>
+                <button class="sm ghost" aria-label={`Corriger le score de ${name}`} title="Corriger le score" onClick={() => (adjusting.value = adjusting.value === name ? '' : name)}>
+                  ±
+                </button>
+                {adjusting.value === name && (
+                  <form
+                    class="row ct-adjust"
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      const delta = Math.round(+(new FormData(e.target as HTMLFormElement).get('delta') as string))
+                      if (delta) {
+                        conn.send('score-adjust', teams.includes(name) ? { team: name, delta } : { name, delta })
+                        logEvent(`Score corrigé : ${name} ${signed(delta)}`, 'warn')
+                      }
+                      adjusting.value = ''
+                    }}
+                  >
+                    <input name="delta" type="number" step="1" required autoFocus placeholder="+10 ou -10" aria-label={`Points à ajouter ou retirer à ${name}`} />
+                    <button class="sm">Corriger</button>
+                  </form>
+                )}
               </li>
             )
           })}
@@ -880,6 +922,7 @@ function Game() {
     </>
   )
   if (p) return <Paused p={p} />
+  if (roundIntro.value) return <RoundIntro d={roundIntro.value}>{notes}</RoundIntro>
   if (pick.value) return <Pick>{notes}</Pick>
   if (wagerRequest.value) return <Wager>{notes}</Wager>
   if (!t) return <p class="note">La partie commence…</p>
@@ -888,6 +931,25 @@ function Game() {
     <>
       {notes}
       <Playing t={t} />
+    </>
+  )
+}
+
+// RoundIntro is a round announced on the TV and the phones: the gamemaster starts it when the room is ready.
+function RoundIntro({ d, children }: { d: Data; children: ComponentChildren }) {
+  return (
+    <>
+      <span class="lab">
+        Manche {d.index + 1} · {d.tracks} piste{d.tracks > 1 ? 's' : ''}
+      </span>
+      {children}
+      <h1 class="d ct-title">{d.name}</h1>
+      <p>{howToAnswer(d)}. La manche est annoncée sur l'écran de jeu et les téléphones.</p>
+      <Foot note="lance la première piste de la manche">
+        <button class="primary" onClick={() => conn.send('skip')}>
+          Lancer la manche → <span class="kbd">Entrée</span>
+        </button>
+      </Foot>
     </>
   )
 }
@@ -1018,7 +1080,11 @@ function Hand({ t, h }: { t: Data; h: Data }) {
     <>
       <section class="row ct-hand" aria-label="A la main">
         <div class="col ct-grow ct-tight">
-          <span class="lab ct-hi">A la main · {t.via === 'device' ? 'répond sur son téléphone' : 'répond à voix haute'}</span>
+          <span class="lab ct-hi">
+            {drawing.value
+              ? `Égalité de buzz (${drawing.value.join(', ')}) · tirage en cours sur l'écran de jeu, gagné par`
+              : `A la main · ${t.via === 'device' ? 'répond sur son téléphone' : 'répond à voix haute'}`}
+          </span>
           <h2 class="d ct-name">{h.name}</h2>
           {h.team && (
             <b class="ct-team">
@@ -1037,7 +1103,7 @@ function Hand({ t, h }: { t: Data; h: Data }) {
           Réponse tapée : <b>« {a.value} »</b> <span class="note">({a.guess}, jugée {a.correct ? 'correcte' : 'incorrecte'} par Linos)</span>
         </p>
       )}
-      {master() && <Validation t={t} name={h.name} />}
+      {master() && !drawing.value && <Validation t={t} name={h.name} />}
     </>
   )
 }
@@ -1082,8 +1148,8 @@ function Validation({ t, name }: { t: Data; name: string }) {
         ))}
       </div>
       <div class="row ct-verdict">
-        <button class="primary" onClick={() => validate(checked.value)}>
-          Valider · {n > 0 ? `${n} trouvé${n > 1 ? 's' : ''}` : 'rien de trouvé'} <span class="kbd">Entrée</span>
+        <button class="primary" disabled={n === 0} onClick={() => validate(checked.value)}>
+          {n > 0 ? `Valider · ${n} trouvé${n > 1 ? 's' : ''}` : 'Cochez ce qui est juste'} <span class="kbd">Entrée</span>
         </button>
         <button class="ct-yes" onClick={() => validate(guesses.map((g: Data) => g.label))}>
           ✓ Tout bon <span class="kbd">T</span>
@@ -1092,7 +1158,7 @@ function Validation({ t, name }: { t: Data; name: string }) {
           ✕ Mauvaise réponse <span class="kbd">M</span>
         </button>
       </div>
-      <p class="note">Rien de coché puis Valider = mauvaise réponse. Une réponse incomplète compte élément par élément (règle du pack).</p>
+      <p class="note">Rien de juste : Mauvaise réponse (M). Une réponse incomplète compte élément par élément (règle du pack).</p>
     </section>
   )
 }
