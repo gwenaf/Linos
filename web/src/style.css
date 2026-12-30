@@ -3671,3 +3671,60 @@ body[data-turn='wait'] {
     transform: translateY(-3vh) scale(1.6);
   }
 }
+
+/* TV with many players: the standings, the lobby and the wagers fold into columns instead of leaving the screen. */
+.host .board .scores.many {
+  columns: 2;
+  column-gap: 3rem;
+  font-size: clamp(1.9vh, calc(52vh / var(--n, 24)), 3vh);
+}
+
+.host .scores.many li,
+.host .players li {
+  break-inside: avoid;
+}
+
+.host .players {
+  display: block;
+  columns: 16rem;
+  column-gap: 2.5rem;
+}
+
+.host .board:has(.wagers.many) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2.2fr);
+}
+
+.host .board:has(.wagers.many) h1.d {
+  font-size: min(9vh, 4.6vw);
+}
+
+.wagers.many {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem 1rem;
+}
+
+.wagers.many li {
+  gap: 0.8rem;
+  padding: 0.35rem 0.8rem;
+  font-size: clamp(0.8em, 2.1vh, 1.2em);
+}
+
+/* Theme tiles: at most five a row, the text smaller as the themes get many, long words broken rather than cut. */
+.host .theme-tiles {
+  grid-template-columns: repeat(auto-fit, minmax(max(16rem, 18%), 1fr));
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
+.host .theme-tiles li {
+  padding: 1.2rem;
+  font-size: clamp(1.15em, calc(15em / var(--n, 6)), 2.2em);
+  overflow-wrap: anywhere;
+  hyphens: auto;
+}
+
+/* Room for an accent on the capital of the team picking. */
+.host h1.pick-unit {
+  line-height: 1.15;
+}

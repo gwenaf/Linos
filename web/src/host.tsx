@@ -101,6 +101,7 @@ conn.on('state', (d) => {
   eliminated.value = (d.eliminated ?? []).map(unitName)
 })
 conn.on('theme-pick-request', (d) => {
+  draft.value = null
   pick.value = d
   roundEnd.value = null
   track.value = null
@@ -110,6 +111,7 @@ conn.on('theme-picked', (d) => {
   pick.value = null
 })
 conn.on('wager-request', (d) => {
+  draft.value = null
   wagerRequest.value = d
   roundEnd.value = null
   track.value = null
@@ -151,15 +153,16 @@ conn.on('team-draw', (d) => {
   draft.value = d
 })
 conn.on('team-split', (d) => {
-  setTeams([])
   scores.value = scoreTable(d.results)
   eliminated.value = d.units.map(unitName)
 })
 conn.on('round-start', (d) => {
   round.value = d
+  banner.value = ''
   roundBefore = { ...scores.value }
 })
 conn.on('track-start', (d) => {
+  draft.value = null
   clockBase = 0
   clockSince = null
   elapsed.value = 0
@@ -529,7 +532,9 @@ function RoundIntro({ d, after }: { d: Data; after: boolean }) {
       <p class="cap muted">
         {after ? 'Manche suivante' : `Manche ${d.index + 1}${roundNames.value.length ? ` / ${roundNames.value.length}` : ''}`} · {d.tracks} piste{d.tracks > 1 ? 's' : ''}
       </p>
-      <p class="d">{d.name}</p>
+      <p class="d" style={after ? undefined : { fontSize: `min(18vh, ${130 / Math.max(13, d.name.length)}vw)` }}>
+        {d.name}
+      </p>
       <p class="cap">{howToAnswer(d)}</p>
       {!after && (
         <ul class="rules">
@@ -551,7 +556,7 @@ function LobbyView() {
   const teams: string[] = lobby.value.teams
   return (
     <>
-      <TvBar middle={<span class="cap">{title.value}</span>} right={`${players.length} joueurs`} />
+      <TvBar middle={<span class="cap">{title.value}</span>} right={`${players.length} joueur${players.length > 1 ? 's' : ''}`} />
       <div class="lobby">
         {joinUrl.value ? <Qr url={joinUrl.value} caption="Scannez pour jouer" /> : <div />}
         <div class="team-columns">
@@ -612,12 +617,12 @@ function ThemePick() {
   return (
     <>
       <TvBar middle={roundLabel()} right="Choix du thème" />
-      <h1 class="d" style={{ fontSize: `min(18vh, ${130 / Math.max(8, unit.length)}vw)` }}>
+      <h1 class="d pick-unit" style={{ fontSize: `min(18vh, ${130 / Math.max(8, unit.length)}vw)` }}>
         <Glyph team={p.picker?.team} />
         {unit}
       </h1>
       <p class="holder">{captain ? `${captain} choisit le thème…` : 'choisit le thème…'}</p>
-      <ul class="theme-tiles">
+      <ul class="theme-tiles" style={{ '--n': p.themes.length }}>
         {p.themes.map((th: Data) => (
           <li key={th.id} class="d">
             {th.name}
@@ -640,11 +645,11 @@ function Wagers() {
             <br />
             vos mises
           </h1>
-          <p class="holder">Chaque équipe mise jusqu'à son score, en secret, sur son téléphone.</p>
+          <p class="holder">{limits.some((l) => l.team) ? 'Chaque équipe' : 'Chacun'} mise jusqu'à son score, en secret, sur son téléphone.</p>
           <p class="holder good">Juste : + la mise</p>
           <p class="holder bad">Raté : − la mise</p>
         </div>
-        <ul class="wagers">
+        <ul class={limits.length > 8 ? 'wagers many' : 'wagers'}>
           {limits.map((l) => (
             <li key={unitName(l)} class={l.placed ? 'placed' : ''}>
               <span>
@@ -958,7 +963,9 @@ function TrackView() {
                   {roundNames.value.length > 0 && ` / ${roundNames.value.length}`}
                 </p>
               )}
-              <p class="d">{round.value?.name ?? 'Prêts ?'}</p>
+              <p class="d" style={{ fontSize: `min(12vh, ${62 / Math.max(8, (round.value?.name ?? '').length)}vw)` }}>
+                {round.value?.name ?? 'Prêts ?'}
+              </p>
               <p class="cap">Écoutez bien…</p>
             </div>
           )}

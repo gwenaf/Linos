@@ -149,8 +149,8 @@ conn.on('state', (d) => {
 })
 conn.on('theme-pick-request', (d) => (pick.value = d))
 conn.on('theme-picked', (d) => {
+  logEvent(`${unitName(d)} a choisi le thème ${pick.value?.themes.find((th: Data) => th.id === d.theme)?.name ?? d.theme}`)
   pick.value = null
-  logEvent(`${unitName(d)} a choisi le thème ${d.theme}`)
 })
 conn.on('wager-request', (d) => (wagerRequest.value = d))
 conn.on('wagered', (d) => {
@@ -975,6 +975,7 @@ function RoundIntro({ d, children }: { d: Data; children: ComponentChildren }) {
           <li key={line}>{line}</li>
         ))}
       </ul>
+      {d.round.draw && d.teams && <p class="note">Le tirage des équipes s'affiche sur l'écran de jeu : lancer la manche l'interrompt.</p>}
       <Foot note="lance la première piste de la manche">
         <button class="primary" onClick={() => conn.send('skip')}>
           Lancer la manche → <span class="kbd">Entrée</span>
@@ -1339,7 +1340,7 @@ function Wager({ children }: { children: ComponentChildren }) {
           <b class="ct-big">{placed}</b> / {ls.length} ont misé
         </span>
       </div>
-      <p class="note">Chaque équipe mise en secret sur son téléphone, jusqu'à son score. La piste démarre quand tout le monde a misé.</p>
+      <p class="note">{ls.some((l) => l.team) ? 'Chaque équipe' : 'Chacun'} mise en secret sur son téléphone, jusqu'à son score. La piste démarre quand tout le monde a misé.</p>
       <ul class="col ct-tight">
         {ls.map((l) => (
           <li key={unitName(l)} class={l.placed ? 'row ct-line' : 'row ct-line ct-waiting'}>
