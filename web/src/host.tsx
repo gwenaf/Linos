@@ -129,7 +129,12 @@ conn.on('eliminated', (d) => {
   if (d.units.length) banner.value = `Éliminé : ${d.units.map(unitName).join(', ')}`
 })
 conn.on('tiebreak', (d) => (tiebreak.value = d.units.map(unitName)))
-conn.on('head-start-over', () => (banner.value = 'À tous de jouer !'))
+// When the owner's own buzz ends its advantage, the news waits for its answer.
+let openToAll = false
+conn.on('head-start-over', () => {
+  if (holder.value) openToAll = true
+  else banner.value = 'À tous de jouer !'
+})
 conn.on('configured', (d) => {
   title.value = d.title
   roundNames.value = d.rounds ?? []
@@ -198,6 +203,8 @@ conn.on('buzz-accepted', (d) => {
 let verdictTimer: ReturnType<typeof setTimeout> | undefined
 conn.on('answer-result', (d) => {
   holder.value = null
+  if (openToAll) banner.value = 'À tous de jouer !'
+  openToAll = false
   drawing.value = null
   verdict.value = d
   if (d.correct) {
@@ -210,6 +217,8 @@ conn.on('answer-result', (d) => {
 })
 conn.on('lockout', (d) => (lockedUntil.value = { ...lockedUntil.value, [unitName(d)]: clockNow() + d.duration }))
 conn.on('track-end', (d) => {
+  openToAll = false
+  if (banner.value === 'À tous de jouer !') banner.value = ''
   // Answers typed on phones stay hidden during the track: the end tells who found what.
   const found: Record<string, Data[]> = { ...foundBy.value }
   const wrong: Record<string, Data> = {}
@@ -784,6 +793,25 @@ function Podium({ data }: { data: Data }) {
   )
 }
 
+// useJackets returns the pictures embedded in the tags of the given audio files, once loaded:
+// a file without one is left out.
+function useJackets(files: (string | undefined)[]) {
+  const [found, setFound] = useState<string[]>([])
+  const urls = files.filter((f): f is string => !!f && !VIDEO.test(f) && !IMAGE.test(f)).map((f) => f.replace('/media/', '/cover/'))
+  const key = urls.join(' ')
+  useEffect(() => {
+    setFound([])
+    const probes = urls.map((u) => {
+      const img = new Image()
+      img.onload = () => setFound((seen) => urls.filter((x) => x === u || seen.includes(x)))
+      img.src = u
+      return img
+    })
+    return () => probes.forEach((img) => (img.onload = null))
+  }, [key])
+  return found
+}
+
 // Verdict shows who was right or wrong, what they found and the points.
 function Verdict({ d }: { d: Data }) {
   const who = d.team ? `${d.name} (${d.team})` : d.name
@@ -834,7 +862,10 @@ function TrackView() {
   const stepsShown = ended.value ? steps.length : steps.filter((s) => s.at <= elapsed.value).length
   const locked = Object.entries(lockedUntil.value).filter(([, until]) => until > elapsed.value)
   // A track with nothing to look at (sound only) leaves its half of the screen to the standings.
+  // Once the track has ended its jacket shows, and the one of the song played as outro: the
+  // sample, then the hit made with it. A picture set by the pack comes first.
   const picture = VIDEO.test(src) || IMAGE.test(src) || !!effects.image
+  const jackets = useJackets(ended.value && !effects.image ? [t.media, t.outroMedia] : [])
   const holding = !!holder.value && !drawing.value
 
   const reportStarted = () => {
@@ -928,6 +959,13 @@ function TrackView() {
             mediaRef={video}
             onStarted={outroFile ? undefined : reportStarted}
           />
+          {jackets.length > 0 && (
+            <p class="jackets">
+              {jackets.map((j) => (
+                <img key={j} src={j} alt="" />
+              ))}
+            </p>
+          )}
           {steps.length > 0 && (
             <p class="reveal-steps">
               <span class="cap muted">

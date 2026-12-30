@@ -3770,3 +3770,19 @@ body[data-turn='wait'] {
 .host .podium .rest li b {
   white-space: nowrap;
 }
+
+/* Jackets of a track that has ended: one, or two side by side (the sample and the hit made with it). */
+.host .board .jackets {
+  display: flex;
+  gap: 1.5rem;
+  margin: 0 0 1rem;
+}
+
+.host .board .jackets img {
+  flex: 1;
+  min-width: 0;
+  max-width: 50vh;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border: 2px solid var(--text);
+}

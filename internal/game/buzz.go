@@ -80,6 +80,11 @@ func (r *Room) closeBuzzWindow() {
 		accepted["draw"] = draw.Seconds()
 	}
 	r.broadcast(NewMessage("buzz-accepted", accepted))
+	if wu == r.owner && r.rules.othersLast > 0 && !r.headStartOver {
+		// The owner's advantage lasts until its first buzz.
+		r.headStartOver = true
+		r.broadcast(NewMessage("head-start-over", nil))
+	}
 	blocked := NewMessage("buzz-blocked", nil)
 	for _, p := range r.players {
 		if p != winner {

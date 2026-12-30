@@ -24,6 +24,7 @@
     },
     "owner": {
       "headStart": 0,
+      "othersLast": 0,
       "exclusive": false,
       "othersBonus": 0
     },

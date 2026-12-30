@@ -197,6 +197,9 @@ func (v *validator) rules(at string, r *Rules) {
 		if o.OthersMultiplier != nil && *o.OthersMultiplier < 1 {
 			v.fail("%s.owner.othersMultiplier must be at least 1", at)
 		}
+		if o.OthersLast != nil && *o.OthersLast < 0 {
+			v.fail("%s.owner.othersLast cannot be negative", at)
+		}
 		if o.StolenPenalty != nil && *o.StolenPenalty < 0 {
 			v.fail("%s.owner.stolenPenalty cannot be negative", at)
 		}

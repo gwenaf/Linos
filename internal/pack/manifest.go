@@ -70,7 +70,10 @@ type AnswerRules struct {
 }
 
 type OwnerRules struct {
-	HeadStart   *float64 `json:"headStart,omitempty"`
+	HeadStart *float64 `json:"headStart,omitempty"`
+	// OthersLast, when positive, replaces HeadStart: the owner plays alone until its first buzz;
+	// without one, the others may buzz for the last OthersLast seconds of the track.
+	OthersLast  *float64 `json:"othersLast,omitempty"`
 	Exclusive   *bool    `json:"exclusive,omitempty"`
 	OthersBonus *int     `json:"othersBonus,omitempty"`
 	// OthersMultiplier multiplies the points of a team finding on another team's theme.

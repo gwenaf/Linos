@@ -163,6 +163,44 @@ func TestHeadStartFollowsTheClock(t *testing.T) {
 	settle(t, r, ctrl)
 }
 
+func TestOwnerAloneUntilItsBuzzOrTheLastSeconds(t *testing.T) {
+	m := themedManifest("fr", "fr")
+	m["rules"] = obj{"duration": 1, "owner": obj{"othersLast": 0.8}}
+	m["rounds"] = list{obj{"name": "Choix", "selection": "theme-pick", "themes": list{"fr"}, "count": 2}}
+	r := newRoom(t, m)
+	alice := newPlayer(t, r, "alice")
+	bob := newPlayer(t, r, "bob")
+	ctrl, host := launch(t, r, obj{"pack": "basic"}, alice, bob)
+
+	// Alice chose and never buzzes: Bob waits for the last 0.8 s of the 1 s track.
+	expect(t, ctrl, "theme-pick-request", nil)
+	send(r, alice, "pick-theme", obj{"theme": "fr"})
+	var ts struct{ HeadStart float64 }
+	expect(t, host, "track-start", &ts)
+	if ts.HeadStart < 0.19 || ts.HeadStart > 0.21 {
+		t.Fatalf("track-start = %+v, want the 1 s track less its last 0.8 s", ts)
+	}
+	send(r, host, "media-started", nil)
+	send(r, bob, "buzz", nil)
+	expectError(t, bob, "not-allowed")
+	expect(t, bob, "head-start-over", nil)
+	expect(t, bob, "buzz-available", nil)
+	expect(t, ctrl, "track-end", nil)
+
+	// Bob chose and buzzes at once: his advantage is gone, Alice may buzz once he has answered.
+	send(r, ctrl, "skip", nil)
+	expect(t, ctrl, "theme-pick-request", nil)
+	send(r, bob, "pick-theme", obj{"theme": "fr"})
+	expect(t, host, "track-start", nil)
+	send(r, host, "media-started", nil)
+	send(r, bob, "buzz", nil)
+	expect(t, alice, "head-start-over", nil)
+	expect(t, ctrl, "buzz-accepted", nil)
+	send(r, ctrl, "validate", obj{"correct": false})
+	expect(t, alice, "buzz-available", nil)
+	settle(t, r, ctrl)
+}
+
 func TestJokersAndWagers(t *testing.T) {
 	m := themedManifest("fr", "fr")
 	m["rules"] = obj{"jokers": obj{"double": 2}}

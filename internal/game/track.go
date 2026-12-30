@@ -31,8 +31,10 @@ type rules struct {
 	ranks        []int
 	wrongPenalty int
 	headStart    time.Duration
-	exclusive    bool
-	othersBonus  int
+	// othersLast replaces headStart: the owner alone until its first buzz or the last seconds of the track.
+	othersLast  time.Duration
+	exclusive   bool
+	othersBonus int
 	// A team finding on another's theme: its points are multiplied, the owner loses a fixed penalty
 	// and, with stolenLoses, what that team won.
 	othersMultiplier int
@@ -110,6 +112,9 @@ func (r rules) with(p *pack.Rules) rules {
 	if o := p.Owner; o != nil {
 		if o.HeadStart != nil {
 			r.headStart = seconds(*o.HeadStart)
+		}
+		if o.OthersLast != nil {
+			r.othersLast = seconds(*o.OthersLast)
 		}
 		if o.Exclusive != nil {
 			r.exclusive = *o.Exclusive
@@ -293,10 +298,13 @@ func (r *Room) startTrack() {
 	r.hiddenResults = nil
 	r.newGuessCycle()
 	r.paused, r.clockStops = 0, 0
-	r.headStartOver = r.owner == nil || r.rules.headStart == 0
 	if d := r.track().Duration; d > 0 {
 		r.rules.duration = seconds(d)
 	}
+	if r.rules.othersLast > 0 {
+		r.rules.headStart = max(r.rules.duration-r.rules.othersLast, 0)
+	}
+	r.headStartOver = r.owner == nil || r.rules.headStart == 0
 	r.sendTrackStart()
 }
 
@@ -361,7 +369,7 @@ func (r *Room) trackPayload(role string) map[string]any {
 	}
 	if r.owner != nil {
 		public["owner"] = unitPayload(r.owner)
-		public["headStart"] = it.rules.headStart.Seconds()
+		public["headStart"] = r.rules.headStart.Seconds()
 		public["exclusive"] = it.rules.exclusive
 	}
 	rate := t.PlaybackRate
