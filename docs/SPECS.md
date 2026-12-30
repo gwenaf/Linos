@@ -48,7 +48,8 @@ Seule la génération de l'URL du QR code change entre les deux. Tous les joueur
 ## Jeu
 
 - Deux contrôles : avec maître du jeu (validation humaine) ou autonome (validation automatique des réponses)
-- Individuel ou par équipes
+- Individuel ou par équipes ; une manche peut tirer les équipes en cours de partie (capitaines puis joueurs, au hasard ou équilibrées sur les scores), avec une animation sur l'écran de jeu ; ces équipes ne durent que la manche, puis chacun retrouve ses points, plus les gains de son équipe
+- Chaque manche est annoncée avec ses règles en clair (points, choix du thème, une réponse par équipe) sur l'écran de jeu et les téléphones
 - Réponses au buzz ou simultanées, à l'oral ou sur l'appareil ; éléments à deviner en texte libre, QCM ou nombre
 - Points fixes, dégressifs selon la rapidité (baisse linéaire), par classement ou sur mise
 - Règles surchargeables à trois niveaux : pack, manche, puis lobby

@@ -6,8 +6,11 @@ import type { Data } from './ws'
 // Teams are told apart by a shape next to their name, never by colour alone.
 const GLYPHS = ['', 'g-ci', 'g-tr', 'g-di', 'g-st', 'g-pl', 'g-hx', 'g-ri']
 let teamOrder: string[] = []
-/** setTeams records the lobby's team order, so every screen gives a team the same shape. */
-export const setTeams = (teams: string[]) => (teamOrder = teams)
+/** setTeams records the lobby's team order, so every screen gives a team the same shape. With no team
+ * left the last order stays: a ranking still shows the teams that have just split. */
+export const setTeams = (teams: string[]) => {
+  if (teams.length) teamOrder = teams
+}
 
 /** Glyph is a team's shape; nothing for a player without a team. */
 export function Glyph({ team }: { team?: string | null }) {
@@ -58,7 +61,7 @@ export function Scores({ scores }: { scores: Record<string, number> }) {
   const rows = Object.entries(scores).sort((a, b) => b[1] - a[1])
   if (rows.length === 0) return null
   return (
-    <ol class="scores" style={{ '--n': rows.length }}>
+    <ol class={rows.length > 12 ? 'scores many' : 'scores'} style={{ '--n': rows.length }}>
       {rows.map(([name, score]) => (
         <li key={name}>
           <span>{name}</span>

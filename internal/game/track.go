@@ -270,6 +270,10 @@ func (r *Room) nextTrack() {
 	r.holder, r.candidates, r.buzzOpen = nil, nil, false
 	if it.round >= 0 && it.round != prev {
 		// The round is announced: its first track waits for the gamemaster (skip).
+		r.splitTeams()
+		if d := r.manifest().Rounds[it.round].Draw; d != nil {
+			r.drawTeams(d)
+		}
 		r.picks = 0
 		r.trackState = trackRound
 		r.broadcast(NewMessage("round-start", r.roundPayload()))
@@ -303,11 +307,19 @@ type publicGuess struct {
 	ChoicesAt float64  `json:"choicesAt,omitempty"`
 }
 
-// roundPayload announces the round: its name, its number of tracks and how its answers are given.
+// roundPayload announces the round: its name, its number of tracks, how its answers are given, and
+// what the screens need to explain its rules: the round as the pack writes it, without its tracks
+// (their ids would give answers away), the pack rules and themes, and whether teams play.
 func (r *Room) roundPayload() map[string]any {
 	it := r.playlist[r.current]
 	_, n := r.roundSpan()
-	return map[string]any{"index": it.round, "name": r.manifest().Rounds[it.round].Name, "tracks": n, "mode": it.rules.mode, "via": it.rules.via}
+	m := r.manifest()
+	rd := m.Rounds[it.round]
+	rd.Tracks = nil
+	return map[string]any{
+		"index": it.round, "name": rd.Name, "tracks": n, "mode": it.rules.mode, "via": it.rules.via,
+		"round": rd, "rules": m.Rules, "themes": m.Themes, "teams": len(r.teams) > 0,
+	}
 }
 
 // roundSpan gives the first playlist index and the number of items of the current round: they follow each other.

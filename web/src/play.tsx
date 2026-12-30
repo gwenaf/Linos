@@ -1,5 +1,6 @@
 import { computed, effect, signal } from '@preact/signals'
 import { useState } from 'preact/hooks'
+import { explain } from './rounds'
 import { connect, store, type Data } from './ws'
 import { AnswerClock, Answers, Banner, Glyph, Results, TimeBar, chooserName, scoreKey, scoreTable, followRoundIntro, howToAnswer, roundIntro, setTeams, signed, unitName } from './ui'
 
@@ -50,6 +51,24 @@ const doubled = signal(false)
 const eliminated = signal<string[]>([])
 const tiebreak = signal<string[] | null>(null)
 const notice = signal('')
+// MyTeam tells a player their team, its captain and their teammates, when a round is announced.
+function MyTeam() {
+  const players: Data[] = lobby.value.players
+  const team = players.find((p) => p.name === me.value)?.team
+  if (!team) return null
+  const captain = players.find((p) => p.team === team && p.captain)?.name
+  const mates = players.filter((p) => p.team === team && p.name !== me.value && p.name !== captain)
+  return (
+    <p class="my-team">
+      <Glyph team={team} />
+      <b>{team}</b>
+      <br />
+      {captain === me.value ? 'Vous êtes capitaine' : `Capitaine : ${captain}`}
+      {mates.length > 0 && ` · avec ${mates.map((p) => p.name).join(', ')}`}
+    </p>
+  )
+}
+
 const myUnit = () => lobby.value.players.find((p: Data) => p.name === me.value)?.team || me.value
 setInterval(() => tick.value++, 250)
 
@@ -134,6 +153,18 @@ conn.on('joker-used', (d) => {
 })
 conn.on('eliminated', (d) => (eliminated.value = [...eliminated.value, ...d.units.map(unitName)]))
 conn.on('tiebreak', (d) => (tiebreak.value = d.units.map(unitName)))
+conn.on('team-draw', (d) => {
+  scores.value = scoreTable(d.teams)
+  jokers.value = d.jokers
+  doubled.value = false
+  eliminated.value = []
+})
+conn.on('team-split', (d) => {
+  scores.value = scoreTable(d.results)
+  jokers.value = d.jokers[me.value] ?? 0
+  doubled.value = false
+  eliminated.value = d.units.map(unitName)
+})
 conn.on('round-end', (d) => (notice.value = `Fin de la manche ${d.name}`))
 conn.on('lobby-update', (d) => {
   setTeams(d.teams)
@@ -162,8 +193,30 @@ effect(() => {
 })
 document.addEventListener('visibilitychange', keepAwake)
 
+// What the server refuses, said to a player. A guess found meanwhile by someone else is not worth a word.
+const REFUSALS: Record<string, string> = {
+  'unknown-guess': '',
+  'wrong-state': 'Trop tard, ou pas encore le moment.',
+  'not-allowed': 'Vous ne pouvez pas jouer cette piste.',
+  locked: 'Vous êtes bloqué quelques secondes.',
+  'no-buzz': 'On ne buzze pas sur cette piste.',
+  'no-joker': 'Plus de joker disponible.',
+  'invalid-wager': 'Mise impossible : entre 0 et votre score.',
+  'not-your-pick': "Ce n'est pas à vous de choisir.",
+  'not-your-turn': "Ce n'est pas votre tour.",
+  'name-taken': 'Ce pseudonyme est déjà pris.',
+  'invalid-name': 'Pseudonyme invalide.',
+  'teams-fixed': 'Choisissez une des équipes proposées.',
+  'too-many-teams': "Trop d'équipes : rejoignez-en une.",
+  'oral-answers': 'Sur cette manche, on répond à voix haute.',
+}
+let errorTimer: ReturnType<typeof setTimeout> | undefined
 conn.on('error', (d) => {
   pendingName.value = ''
+  conn.error.value = REFUSALS[d.code] ?? conn.error.value
+  // A refusal is news: it leaves by itself.
+  clearTimeout(errorTimer)
+  errorTimer = setTimeout(() => (conn.error.value = ''), 6000)
   // Teammates answering at the same time: not an error for them.
   // or answering just as the track ends.
   if (d.code === 'wrong-state' && ended.value) conn.error.value = ''
@@ -440,6 +493,12 @@ function Game() {
         <p>
           <b>{howToAnswer(intro)}</b>
         </p>
+        <MyTeam />
+        <ul class="rules">
+          {explain(intro).map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
         <p class="lead">Le maître du jeu lance la manche.</p>
       </>
     )
@@ -494,7 +553,7 @@ function Game() {
       {wagerRequest.value && wagered.value && (
         <>
           <h1 class="d">Mise enregistrée</h1>
-          <p class="lead">En attente des autres équipes.</p>
+          <p class="lead">En attente des autres {mine?.team ? 'équipes' : 'joueurs'}.</p>
         </>
       )}
       {!out && beforeTrack && jokers.value > 0 && !doubled.value && (

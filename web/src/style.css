@@ -3538,3 +3538,235 @@ body[data-turn='wait'] {
     opacity: 0;
   }
 }
+
+/* Rules of a round announced, in plain words: read from the sofa on the TV, at arm's length on a phone. */
+.rules {
+  margin: 1rem auto;
+  padding-left: 1.2em;
+  max-width: 46rem;
+  text-align: left;
+  color: var(--muted);
+}
+
+.rules li {
+  margin-block: 0.3em;
+}
+
+.host .rules {
+  max-width: 88vw;
+  columns: 2;
+  column-gap: 5vw;
+  font-size: min(2.6vh, 1.6vw);
+}
+
+.host .rules li {
+  break-inside: avoid;
+}
+
+.host .round-intro {
+  padding-block: 4vh;
+}
+
+.my-team {
+  padding: 0.8rem 1rem;
+  border: 2px solid var(--line);
+}
+
+/* Team draw on the TV: one column per team, on the clock of TeamDraw in host.tsx. The top line names
+   who was just drawn; the name lands in its column as it is read. */
+.host.draft {
+  display: grid;
+  grid-template-rows: auto auto 1fr;
+  gap: 2vh;
+  padding: 5vh 3vw;
+  overflow: hidden;
+  cursor: pointer;
+  text-align: center;
+}
+
+.draft > p {
+  margin: 0;
+}
+
+.draft .now {
+  font-size: min(9vh, 5.5vw);
+  min-height: 1.25em;
+}
+
+.draft .teams {
+  display: grid;
+  grid-template-columns: repeat(var(--n), minmax(0, 1fr));
+  gap: 1.5vw;
+  align-content: start;
+  margin-top: 2vh;
+}
+
+.draft .team {
+  display: block;
+  padding: 2vh 1vw;
+  border: 2px solid var(--line);
+  opacity: 0.3;
+  transition: opacity 0.5s;
+}
+
+.draft .team.on {
+  opacity: 1;
+}
+
+.draft .team p {
+  margin: 0;
+}
+
+.draft h2 {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 0.4em;
+  margin: 0.5vh 0 1.5vh;
+  font-size: min(5vh, calc(26vw / var(--n)));
+  overflow-wrap: anywhere;
+}
+
+.draft ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: min(3.6vh, calc(18vw / var(--n)));
+}
+
+.draft li,
+.draft .start {
+  opacity: 0;
+  overflow-wrap: anywhere;
+}
+
+.draft li {
+  margin-block: 0.6vh;
+}
+
+.draft .in {
+  opacity: 1;
+  animation: draft-in 0.45s cubic-bezier(0.16, 0.7, 0.2, 1);
+}
+
+.draft .start {
+  margin-top: 1.5vh;
+  padding-top: 1.5vh;
+  border-top: 2px solid var(--line);
+  color: var(--muted);
+}
+
+/* The name just drawn stands out until the next one. */
+.draft .new {
+  color: var(--good);
+}
+
+.draft h2.new {
+  animation: draft-in 0.7s cubic-bezier(0.16, 0.7, 0.2, 1);
+}
+
+@keyframes draft-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3vh) scale(1.6);
+  }
+}
+
+/* TV with many players: the standings, the lobby and the wagers fold into columns instead of leaving the screen. */
+.host .board .scores.many {
+  columns: 2;
+  column-gap: 3rem;
+  font-size: clamp(1.9vh, calc(52vh / var(--n, 24)), 3vh);
+}
+
+.host .scores.many li,
+.host .players li {
+  break-inside: avoid;
+}
+
+.host .players {
+  display: block;
+  columns: 16rem;
+  column-gap: 2.5rem;
+}
+
+.host .board:has(.wagers.many) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2.2fr);
+}
+
+.host .board:has(.wagers.many) h1.d {
+  font-size: min(9vh, 4.6vw);
+}
+
+.wagers.many {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem 1rem;
+}
+
+.wagers.many li {
+  gap: 0.8rem;
+  padding: 0.35rem 0.8rem;
+  font-size: clamp(0.8em, 2.1vh, 1.2em);
+}
+
+/* Theme tiles: at most five a row, the text smaller as the themes get many, long words broken rather than cut. */
+.host .theme-tiles {
+  grid-template-columns: repeat(auto-fit, minmax(max(16rem, 18%), 1fr));
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
+.host .theme-tiles li {
+  padding: 1.2rem;
+  font-size: clamp(1.15em, calc(15em / var(--n, 6)), 2.2em);
+  overflow-wrap: anywhere;
+  hyphens: auto;
+}
+
+/* Room for an accent on the capital of the team picking. */
+.host h1.pick-unit {
+  line-height: 1.15;
+}
+
+/* TV podium: the places after the third stand beside it, in two columns when they are many, so everyone is on screen. */
+.host .podium:has(.rest) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  column-gap: 3rem;
+  align-items: start;
+}
+
+.host .podium:has(.rest) > * {
+  grid-column: 1;
+}
+
+.host .podium:has(.rest) > .tvbar,
+.host .podium:has(.rest) > .confetti {
+  grid-column: 1 / -1;
+}
+
+.host .podium > .rest {
+  grid-column: 2;
+  grid-row: 2 / span 3;
+  max-width: none;
+  margin-top: 0;
+  font-size: clamp(1.6vh, calc(37vh / var(--n, 10)), 2.6vh);
+}
+
+.host .podium > .rest.many {
+  columns: 2;
+  column-gap: 1.5rem;
+  font-size: clamp(1.4vh, calc(70vh / var(--n, 20)), 2.2vh);
+}
+
+.host .podium .rest li {
+  gap: 1em;
+  padding: 0.25em 0.8em;
+  margin: 0 0 0.3em;
+  break-inside: avoid;
+}
+
+.host .podium .rest li b {
+  white-space: nowrap;
+}

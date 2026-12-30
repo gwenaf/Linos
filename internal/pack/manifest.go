@@ -157,7 +157,20 @@ type Round struct {
 	PickScope string `json:"pickScope,omitempty"`
 	Count     int    `json:"count,omitempty"`
 	Eliminate int    `json:"eliminate,omitempty"`
-	Rules     *Rules `json:"rules,omitempty"`
+	// Draw, when set, deals the players into new teams before the round starts.
+	Draw  *Draw  `json:"draw,omitempty"`
+	Rules *Rules `json:"rules,omitempty"`
+}
+
+// MaxTeams is the most teams a game holds.
+const MaxTeams = 8
+
+// Draw deals every player into Teams teams, replacing the teams in place. Fair balances them on the
+// scores so far: the best players become captains and the others level the teams out; otherwise
+// captains and teams are drawn at random.
+type Draw struct {
+	Teams int  `json:"teams"`
+	Fair  bool `json:"fair,omitempty"`
 }
 
 // Files lists every file the manifest uses: the cover, the media of the tracks and their outros, and

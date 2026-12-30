@@ -110,6 +110,9 @@ func (p *Pack) validate() error {
 		v.oneOf(at+".picker", r.Picker, "", "rotation", "last", "first", "random")
 		v.oneOf(at+".pickScope", r.PickScope, "", "track", "theme")
 		v.rules(at+".rules", r.Rules)
+		if r.Draw != nil && (r.Draw.Teams < 2 || r.Draw.Teams > MaxTeams) {
+			v.fail("%s.draw.teams must be between 2 and %d", at, MaxTeams)
+		}
 		switch r.Selection {
 		case "sequence":
 			if len(r.Tracks) == 0 {

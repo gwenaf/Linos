@@ -1,5 +1,6 @@
 import { computed, effect, signal } from '@preact/signals'
 import type { ComponentChildren } from 'preact'
+import { explain } from './rounds'
 import { connect, hostRights, onHostMachine, store, type Data } from './ws'
 import { AnswerClock, Glyph, Results, TimeBar, chooserName, scoreKey, scoreTable, followRoundIntro, howToAnswer, roundIntro, setTeams, signed, unitName, withZeros } from './ui'
 
@@ -148,8 +149,8 @@ conn.on('state', (d) => {
 })
 conn.on('theme-pick-request', (d) => (pick.value = d))
 conn.on('theme-picked', (d) => {
+  logEvent(`${unitName(d)} a choisi le thème ${pick.value?.themes.find((th: Data) => th.id === d.theme)?.name ?? d.theme}`)
   pick.value = null
-  logEvent(`${unitName(d)} a choisi le thème ${d.theme}`)
 })
 conn.on('wager-request', (d) => (wagerRequest.value = d))
 conn.on('wagered', (d) => {
@@ -226,6 +227,18 @@ conn.on('game-start', () => {
   tiebreak.value = null
   events.value = []
   logEvent('Partie lancée', 'mu')
+})
+conn.on('team-draw', (d) => {
+  scores.value = scoreTable(d.teams)
+  before.value = { ...scores.value }
+  eliminated.value = []
+  logEvent(`Équipes tirées${d.fair ? ', équilibrées sur les scores' : ''} : ${d.teams.map((t: Data) => `${t.team} (${t.members.length + 1})`).join(', ')}`, 'mu')
+})
+conn.on('team-split', (d) => {
+  scores.value = scoreTable(d.results)
+  before.value = { ...scores.value }
+  eliminated.value = d.units.map(unitName)
+  logEvent('Équipes défaites : chacun retrouve ses points, plus les gains de son équipe', 'mu')
 })
 conn.on('round-start', (d) => (round.value = d))
 followRoundIntro(conn)
@@ -957,6 +970,12 @@ function RoundIntro({ d, children }: { d: Data; children: ComponentChildren }) {
       {children}
       <h1 class="d ct-title">{d.name}</h1>
       <p>{howToAnswer(d)}. La manche est annoncée sur l'écran de jeu et les téléphones.</p>
+      <ul class="rules">
+        {explain(d).map((line) => (
+          <li key={line}>{line}</li>
+        ))}
+      </ul>
+      {d.round.draw && d.teams && <p class="note">Le tirage des équipes s'affiche sur l'écran de jeu : lancer la manche l'interrompt.</p>}
       <Foot note="lance la première piste de la manche">
         <button class="primary" onClick={() => conn.send('skip')}>
           Lancer la manche → <span class="kbd">Entrée</span>
@@ -1321,7 +1340,7 @@ function Wager({ children }: { children: ComponentChildren }) {
           <b class="ct-big">{placed}</b> / {ls.length} ont misé
         </span>
       </div>
-      <p class="note">Chaque équipe mise en secret sur son téléphone, jusqu'à son score. La piste démarre quand tout le monde a misé.</p>
+      <p class="note">{ls.some((l) => l.team) ? 'Chaque équipe' : 'Chacun'} mise en secret sur son téléphone, jusqu'à son score. La piste démarre quand tout le monde a misé.</p>
       <ul class="col ct-tight">
         {ls.map((l) => (
           <li key={unitName(l)} class={l.placed ? 'row ct-line' : 'row ct-line ct-waiting'}>

@@ -128,6 +128,7 @@
       "name": "Choix du thème",
       "selection": "theme-pick",
       "picker": "last",
+      "draw": { "teams": 2, "fair": true },
       "themes": ["fr", "clips", "intl"],
       "count": 3,
       "pickScope": "theme",

@@ -160,6 +160,7 @@ func (r *Room) pausedPayload() map[string]any {
 
 // endGame publishes the results and returns everyone to the lobby, not ready.
 func (r *Room) endGame(reason string) {
+	r.splitTeams()
 	slog.Info("game ended", "reason", reason, "results", r.results())
 	r.broadcast(NewMessage("game-end", map[string]any{"reason": reason, "results": r.results()}))
 	r.state = stateLobby
