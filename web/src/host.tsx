@@ -764,7 +764,7 @@ function Podium({ data }: { data: Data }) {
         {step(rows[2], 3)}
       </div>
       {rows.length > 3 && (
-        <ol class="rest">
+        <ol class={rows.length > 17 ? 'rest many' : 'rest'} style={{ '--n': rows.length - 3 }}>
           {rows.slice(3).map((r, i) => {
             const out = eliminated.value.includes(unitName(r))
             return (

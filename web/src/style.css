@@ -3728,3 +3728,45 @@ body[data-turn='wait'] {
 .host h1.pick-unit {
   line-height: 1.15;
 }
+
+/* TV podium: the places after the third stand beside it, in two columns when they are many, so everyone is on screen. */
+.host .podium:has(.rest) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  column-gap: 3rem;
+  align-items: start;
+}
+
+.host .podium:has(.rest) > * {
+  grid-column: 1;
+}
+
+.host .podium:has(.rest) > .tvbar,
+.host .podium:has(.rest) > .confetti {
+  grid-column: 1 / -1;
+}
+
+.host .podium > .rest {
+  grid-column: 2;
+  grid-row: 2 / span 3;
+  max-width: none;
+  margin-top: 0;
+  font-size: clamp(1.6vh, calc(37vh / var(--n, 10)), 2.6vh);
+}
+
+.host .podium > .rest.many {
+  columns: 2;
+  column-gap: 1.5rem;
+  font-size: clamp(1.4vh, calc(70vh / var(--n, 20)), 2.2vh);
+}
+
+.host .podium .rest li {
+  gap: 1em;
+  padding: 0.25em 0.8em;
+  margin: 0 0 0.3em;
+  break-inside: avoid;
+}
+
+.host .podium .rest li b {
+  white-space: nowrap;
+}
