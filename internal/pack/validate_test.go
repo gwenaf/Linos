@@ -51,6 +51,9 @@ func TestValidationErrors(t *testing.T) {
 		{"pick scope", func(m obj) {
 			m["rounds"] = list{obj{"selection": "theme-pick", "themes": list{"fr"}, "count": 1, "pickScope": "all"}}
 		}, "rounds[0].pickScope"},
+		{"draw teams", func(m obj) {
+			m["rounds"] = list{obj{"selection": "sequence", "tracks": list{"t1"}, "draw": obj{"teams": 1}}}
+		}, "rounds[0].draw.teams must be between 2 and 8"},
 		{"attempts", func(m obj) { m["rules"] = obj{"answer": obj{"attempts": 0}} }, "attempts must be at least 1"},
 		{"lockout", func(m obj) { m["rules"] = obj{"answer": obj{"wrongLockout": -1}} }, "wrongLockout cannot be negative"},
 		{"scoring type", func(m obj) { m["rules"] = obj{"scoring": obj{"type": "lottery"}} }, "rules.scoring.type"},

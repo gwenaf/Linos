@@ -1,5 +1,6 @@
 import { computed, effect, signal } from '@preact/signals'
 import { useState } from 'preact/hooks'
+import { explain } from './rounds'
 import { connect, store, type Data } from './ws'
 import { AnswerClock, Answers, Banner, Glyph, Results, TimeBar, chooserName, scoreKey, scoreTable, followRoundIntro, howToAnswer, roundIntro, setTeams, signed, unitName } from './ui'
 
@@ -50,6 +51,24 @@ const doubled = signal(false)
 const eliminated = signal<string[]>([])
 const tiebreak = signal<string[] | null>(null)
 const notice = signal('')
+// MyTeam tells a player their team, its captain and their teammates, when a round is announced.
+function MyTeam() {
+  const players: Data[] = lobby.value.players
+  const team = players.find((p) => p.name === me.value)?.team
+  if (!team) return null
+  const captain = players.find((p) => p.team === team && p.captain)?.name
+  const mates = players.filter((p) => p.team === team && p.name !== me.value && p.name !== captain)
+  return (
+    <p class="my-team">
+      <Glyph team={team} />
+      <b>{team}</b>
+      <br />
+      {captain === me.value ? 'Vous êtes capitaine' : `Capitaine : ${captain}`}
+      {mates.length > 0 && ` · avec ${mates.map((p) => p.name).join(', ')}`}
+    </p>
+  )
+}
+
 const myUnit = () => lobby.value.players.find((p: Data) => p.name === me.value)?.team || me.value
 setInterval(() => tick.value++, 250)
 
@@ -134,6 +153,18 @@ conn.on('joker-used', (d) => {
 })
 conn.on('eliminated', (d) => (eliminated.value = [...eliminated.value, ...d.units.map(unitName)]))
 conn.on('tiebreak', (d) => (tiebreak.value = d.units.map(unitName)))
+conn.on('team-draw', (d) => {
+  scores.value = scoreTable(d.teams)
+  jokers.value = d.jokers
+  doubled.value = false
+  eliminated.value = []
+})
+conn.on('team-split', (d) => {
+  scores.value = scoreTable(d.results)
+  jokers.value = d.jokers[me.value] ?? 0
+  doubled.value = false
+  eliminated.value = d.units.map(unitName)
+})
 conn.on('round-end', (d) => (notice.value = `Fin de la manche ${d.name}`))
 conn.on('lobby-update', (d) => {
   setTeams(d.teams)
@@ -440,6 +471,12 @@ function Game() {
         <p>
           <b>{howToAnswer(intro)}</b>
         </p>
+        <MyTeam />
+        <ul class="rules">
+          {explain(intro).map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
         <p class="lead">Le maître du jeu lance la manche.</p>
       </>
     )

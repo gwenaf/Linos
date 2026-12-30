@@ -9,11 +9,13 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/gwenaf/linos/internal/pack"
 )
 
 const (
 	maxNameLen = 32
-	maxTeams   = 8
+	maxTeams   = pack.MaxTeams
 )
 
 type player struct {
@@ -39,6 +41,10 @@ type team struct {
 	// fixed teams are created by the gamemaster: they stay when empty, and while one exists players
 	// join the teams offered instead of creating their own.
 	fixed bool
+	// drawn teams last one round: start is the score they began with, so that what they gain goes
+	// back to their players when they split.
+	drawn bool
+	start int
 }
 
 // unit is who buzzes, gets excluded and scores: the team when the player has one, else the player.

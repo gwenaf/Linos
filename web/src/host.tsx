@@ -1,5 +1,6 @@
 import { computed, effect, signal } from '@preact/signals'
-import { useEffect, useMemo, useRef } from 'preact/hooks'
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { explain } from './rounds'
 import { connect, type Data } from './ws'
 import { AnswerClock, Banner, Glyph, IMAGE, Qr, Scores, Stage, TimeBar, VIDEO, followRoundIntro, howToAnswer, roundIntro, withZeros, effectsAt, finalEffects, outroVolume, whenLoaded, scoreKey, scoreTable, setTeams, unitName } from './ui'
 
@@ -141,6 +142,19 @@ conn.on('game-start', (d) => {
   round.value = null
   eliminated.value = []
 })
+conn.on('team-draw', (d) => {
+  setTeams(d.teams.map((t: Data) => t.team))
+  scores.value = scoreTable(d.teams)
+  eliminated.value = []
+  // The ranking of the round before lists players who now play in teams.
+  roundEnd.value = null
+  draft.value = d
+})
+conn.on('team-split', (d) => {
+  setTeams([])
+  scores.value = scoreTable(d.results)
+  eliminated.value = d.units.map(unitName)
+})
 conn.on('round-start', (d) => {
   round.value = d
   roundBefore = { ...scores.value }
@@ -217,6 +231,7 @@ conn.on('game-resumed', () => {
 conn.on('score-update', (d) => (scores.value = { ...scores.value, [scoreKey(d)]: d.score }))
 conn.on('game-end', (d) => {
   results.value = d
+  draft.value = null
   track.value = null
   live.value = false
   // The podium replaces whatever was pending: a theme pick, wagers, the last round's ranking.
@@ -239,6 +254,7 @@ export default function Host() {
     )
   }
   if (cinematic.value) return <Cinematic />
+  if (draft.value) return <TeamDraw d={draft.value} />
   return (
     <main class="host">
       {paused.value && (
@@ -312,23 +328,118 @@ function pluckedString(ctx: AudioContext, freq: number, strength: number): Audio
   return buffer
 }
 
+// lyre is where the plucked strings of an AudioContext sound: quiet, what brightness is left rounded off.
+const lyres = new WeakMap<AudioContext, AudioNode>()
+function lyre(audio: AudioContext): AudioNode {
+  let master = lyres.get(audio)
+  if (!master) {
+    const gain = audio.createGain()
+    gain.gain.value = 0.14
+    const soften = audio.createBiquadFilter()
+    soften.type = 'lowpass'
+    soften.frequency.value = 2200
+    gain.connect(soften).connect(audio.destination)
+    lyres.set(audio, (master = gain))
+  }
+  return master
+}
+
+// pluck plays string s of the lyre, `at` seconds from now.
+function pluck(audio: AudioContext, s: number, strength: number, at = 0) {
+  const note = audio.createBufferSource()
+  note.buffer = pluckedString(audio, STRINGS[s], strength)
+  note.connect(lyre(audio))
+  note.start(audio.currentTime + at)
+}
+
+// Team draw: the captains step forward one by one, each on a string of the lyre, then the players are
+// dealt to them in turn, a note each, and the teams hold with their starting score. Quick, but every
+// name is read out on the top line as it lands. A click or a key skips it; with reduced motion the
+// teams show at once.
+const draft = signal<Data | null>(null)
+const CAPTAIN_STEP = 1400
+const MEMBER_STEP = 550
+const DRAFT_HOLD = 6000
+
+function TeamDraw({ d }: { d: Data }) {
+  const teams: Data[] = d.teams
+  // The deal, in order: every captain, then one player per team in turn.
+  const deal: { team: number; name: string; captain: boolean }[] = teams.map((t, i) => ({ team: i, name: t.captain, captain: true }))
+  for (let row = 0; teams.some((t) => t.members.length > row); row++)
+    teams.forEach((t, i) => t.members.length > row && deal.push({ team: i, name: t.members[row], captain: false }))
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches
+  const [dealt, setDealt] = useState(still ? deal.length : 0)
+  const audio = useRef<AudioContext | null>(null)
+  useEffect(() => {
+    const end = () => (draft.value = null)
+    addEventListener('keydown', end)
+    return () => {
+      removeEventListener('keydown', end)
+      audio.current?.close()
+    }
+  }, [])
+  useEffect(() => {
+    audio.current ??= new AudioContext()
+    if (dealt === deal.length) {
+      // The chord of a closes the draw, as it closes the launch.
+      if (!still) [2, 4, 6].forEach((s, i) => pluck(audio.current!, s, 0.9, i * 0.13))
+      const t = setTimeout(() => (draft.value = null), DRAFT_HOLD)
+      return () => clearTimeout(t)
+    }
+    const next = deal[dealt]
+    const t = setTimeout(
+      () => {
+        pluck(audio.current!, next.captain ? next.team % STRINGS.length : (dealt * 2) % STRINGS.length, next.captain ? 1 : 0.6)
+        setDealt(dealt + 1)
+      },
+      dealt === 0 ? 900 : next.captain || deal[dealt - 1].captain ? CAPTAIN_STEP : MEMBER_STEP,
+    )
+    return () => clearTimeout(t)
+  }, [dealt])
+
+  const done = dealt === deal.length
+  // The name just drawn stands out, until the teams are complete.
+  const last = dealt > 0 && !done ? deal[dealt - 1] : null
+  const shown = (team: number, name: string) => deal.findIndex((x) => x.team === team && x.name === name) < dealt
+  return (
+    <main class="host draft" onClick={() => (draft.value = null)}>
+      <p class="cap muted">
+        {done ? 'Les équipes sont faites' : !last || last.captain ? 'Tirage des capitaines' : 'Tirage des équipes'}
+        {d.fair && ' · équipes équilibrées sur les scores'}
+      </p>
+      <p class="d now" aria-live="polite">
+        {done ? 'À vous de jouer !' : !last ? '…' : last.captain ? `${last.name} est capitaine` : `${last.name} rejoint ${teams[last.team].captain}`}
+      </p>
+      <div class="teams" style={{ '--n': teams.length }}>
+        {teams.map((t, i) => (
+          <section key={t.team} class={shown(i, t.captain) ? 'team on' : 'team'}>
+            <p class="cap muted">Capitaine</p>
+            <h2 class={last?.team === i && last.captain ? 'new' : undefined}>
+              <Glyph team={t.team} />
+              {shown(i, t.captain) ? t.captain : '?'}
+            </h2>
+            <ul>
+              {t.members.map((name: string) => (
+                <li key={name} class={!shown(i, name) ? undefined : last?.team === i && last.name === name ? 'in new' : 'in'}>
+                  {name}
+                </li>
+              ))}
+            </ul>
+            <p class={done ? 'start in' : 'start'}>
+              {t.team} · départ à <strong>{t.score}</strong> pts
+            </p>
+          </section>
+        ))}
+      </div>
+    </main>
+  )
+}
+
 function Cinematic() {
   const canvas = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
     const audio = new AudioContext()
-    const master = audio.createGain()
-    master.gain.value = 0.14
-    // Rounds off what brightness is left.
-    const soften = audio.createBiquadFilter()
-    soften.type = 'lowpass'
-    soften.frequency.value = 2200
-    master.connect(soften).connect(audio.destination)
-    for (const [s, at, strength] of PLUCKS) {
-      const note = audio.createBufferSource()
-      note.buffer = pluckedString(audio, STRINGS[s], strength)
-      note.connect(master)
-      note.start(audio.currentTime + at)
-    }
+    for (const [s, at, strength] of PLUCKS) pluck(audio, s, strength, at)
 
     const c = canvas.current!
     const g = c.getContext('2d')!
@@ -420,6 +531,13 @@ function RoundIntro({ d, after }: { d: Data; after: boolean }) {
       </p>
       <p class="d">{d.name}</p>
       <p class="cap">{howToAnswer(d)}</p>
+      {!after && (
+        <ul class="rules">
+          {explain(d).map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      )}
       <p class="muted">Le maître du jeu lance la manche</p>
     </div>
   )

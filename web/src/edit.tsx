@@ -1637,7 +1637,41 @@ function RoundPanel({ i }: { i: number }) {
           )}
           <div class="fields">
             <Num o={r} path={['eliminate']} label="Éliminés en fin de manche" int />
+            <label class="fld">
+              <span class="lab">Tirer des équipes avant la manche</span>
+              <select
+                value={r.draw?.teams ?? ''}
+                onChange={(e) =>
+                  update(() => {
+                    if (value(e)) r.draw = { ...r.draw, teams: Number(value(e)) }
+                    else delete r.draw
+                  })
+                }
+              >
+                <option value="">non</option>
+                {[2, 3, 4, 5, 6, 7, 8].map((n) => (
+                  <option key={n} value={n}>
+                    {n} équipes
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
+          {r.draw && (
+            <label class="dis">
+              <input
+                type="checkbox"
+                checked={!!r.draw.fair}
+                onChange={(e) =>
+                  update(() => {
+                    if ((e.target as HTMLInputElement).checked) r.draw.fair = true
+                    else delete r.draw.fair
+                  })
+                }
+              />
+              Équilibrer les équipes sur les scores : les meilleurs sont capitaines, les autres sont répartis pour égaliser
+            </label>
+          )}
           <Advanced o={r} note="vide : règles par défaut du pack, en gris">
             <div class="fields">
               <label class="fld">

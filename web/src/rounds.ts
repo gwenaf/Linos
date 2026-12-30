@@ -101,7 +101,7 @@ export function describe(m: Data, r?: Data): string[] {
       random: 'dans un ordre tiré au hasard',
     }
     out.push(`${plural(r.count ?? 0, 'choix')} de thème, chaque ${who} à son tour, ${order[r.picker] ?? "par ordre alphabétique"}. Thèmes : ${themes}.`)
-    if (teams && teams !== 'none') out.push("Dans une équipe, c'est le capitaine (le premier à l'avoir rejointe) qui choisit, sur son téléphone.")
+    if (teams && teams !== 'none') out.push(`Dans une équipe, c'est le capitaine${r.draw ? '' : " (le premier à l'avoir rejointe)"} qui choisit, sur son téléphone.`)
     out.push(r.pickScope === 'theme' ? 'Chaque choix enchaîne toutes les questions du thème, dans l’ordre.' : 'Chaque choix joue une question du thème.')
   }
   out.push(`Chaque extrait dure ${rules.duration} s.`)
@@ -142,4 +142,17 @@ export function describe(m: Data, r?: Data): string[] {
   }
   if (r?.eliminate > 0) out.push(`En fin de manche, ${r.eliminate === 1 ? 'le dernier est éliminé' : `les ${r.eliminate} derniers sont éliminés`}.`)
   return out
+}
+
+// explain tells the players how the round just announced (round-start) plays: with teams, how they
+// score and answer first, then the rules of the round.
+export function explain(d: Data): string[] {
+  if (!d.round) return []
+  const rules = describe({ rules: d.rules, themes: d.themes, game: { players: { teams: d.teams ? 'required' : 'none' } } }, { ...d.round, tracks: Array(d.tracks) })
+  if (!d.teams) return rules
+  return [
+    ...(d.round.draw ? ['Chaque équipe part avec la moyenne des points de ses joueurs.', 'À la fin de la manche, les équipes sont défaites : chacun retrouve ses points, plus les gains de son équipe.'] : []),
+    "Les points vont à l'équipe. Une seule réponse par équipe : qui buzze ou répond engage ses coéquipiers.",
+    ...rules,
+  ]
 }
