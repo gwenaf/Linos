@@ -2,7 +2,7 @@ import { computed, effect, signal } from '@preact/signals'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { explain } from './rounds'
 import { connect, type Data } from './ws'
-import { AnswerClock, Banner, Glyph, IMAGE, Qr, Scores, Stage, TimeBar, VIDEO, followRoundIntro, howToAnswer, roundIntro, withZeros, effectsAt, finalEffects, outroVolume, whenLoaded, scoreKey, scoreTable, setTeams, unitName } from './ui'
+import { AnswerClock, Banner, Glyph, IMAGE, Qr, Scores, Stage, TimeBar, VIDEO, followRoundIntro, howToAnswer, roundIntro, withZeros, themeLevel, byDifficulty, ThemeLegend, effectsAt, finalEffects, outroVolume, whenLoaded, scoreKey, scoreTable, setTeams, unitName } from './ui'
 
 const conn = connect('host')
 
@@ -552,7 +552,7 @@ function RoundIntro({ d, after }: { d: Data; after: boolean }) {
       </p>
       <p class="cap">{howToAnswer(d)}</p>
       {!after && (
-        <ul class={explain(d).length > 10 ? 'rules many' : 'rules'}>
+        <ul class="rules">
           {explain(d).map((line) => (
             <li key={line}>{line}</li>
           ))}
@@ -637,9 +637,10 @@ function ThemePick() {
         {unit}
       </h1>
       <p class="holder">{captain ? `${captain} choisit le thème…` : 'choisit le thème…'}</p>
+      <ThemeLegend themes={p.themes} />
       <ul class="theme-tiles" style={{ '--n': p.themes.length }}>
-        {p.themes.map((th: Data) => (
-          <li key={th.id} class="d">
+        {byDifficulty(p.themes).map((th: Data) => (
+          <li key={th.id} class={`d ${themeLevel(th, p.themes)}`}>
             {th.name}
           </li>
         ))}

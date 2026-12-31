@@ -102,8 +102,8 @@ type Jokers struct {
 type Theme struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
-	// OthersMultiplier multiplies the points of a team finding on another team's pick of this theme.
-	OthersMultiplier *float64 `json:"othersMultiplier,omitempty"`
+	// Multiplier multiplies the points found on the theme's tracks: a harder theme pays more.
+	Multiplier *float64 `json:"multiplier,omitempty"`
 }
 
 type Track struct {
