@@ -252,7 +252,7 @@ conn.on('track-start', (d) => {
   gained.value = []
   sent.value = false
   lockedUntil.value = 0
-  buzzNote.value = ''
+  buzzNote.value = d.owner && d.headStart > 0 && unitName(d.owner) !== myUnit() ? `${unitName(d.owner)} joue d'abord seul sur son thème` : ''
   pick.value = null
   wagerRequest.value = null
   clockBase = 0

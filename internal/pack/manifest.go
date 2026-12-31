@@ -91,6 +91,8 @@ type Scoring struct {
 	Ranks        []int   `json:"ranks,omitempty"`
 	WrongPenalty *int    `json:"wrongPenalty,omitempty"`
 	ReboundBonus *int    `json:"reboundBonus,omitempty"`
+	// WagerMax caps a bet and lets every unit bet up to it, whatever its score; 0 or absent: up to its score.
+	WagerMax *int `json:"wagerMax,omitempty"`
 }
 
 type Jokers struct {
@@ -100,6 +102,8 @@ type Jokers struct {
 type Theme struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	// OthersMultiplier multiplies the points of a team finding on another team's pick of this theme.
+	OthersMultiplier *float64 `json:"othersMultiplier,omitempty"`
 }
 
 type Track struct {

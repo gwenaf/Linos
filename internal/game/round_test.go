@@ -23,6 +23,7 @@ type unitMsg struct {
 
 func TestThemePick(t *testing.T) {
 	m := themedManifest("fr", "fr", "en")
+	m["themes"].(list)[1].(obj)["othersMultiplier"] = 1.5 // stealing on the English theme pays more
 	m["rounds"] = list{obj{
 		"name": "Choix", "selection": "theme-pick", "themes": list{"fr", "en"}, "count": 4,
 		"rules": obj{"owner": obj{"headStart": 0.1, "othersBonus": 20}, "scoring": obj{"type": "fixed", "max": 10}},
@@ -74,8 +75,12 @@ func TestThemePick(t *testing.T) {
 	var ts struct {
 		Owner     unitMsg `json:"owner"`
 		HeadStart float64 `json:"headStart"`
+		Theme     string  `json:"theme"`
 	}
 	expect(t, host, "track-start", &ts)
+	if ts.Theme != "EN" {
+		t.Fatalf("track-start theme = %q, want the picked theme's name", ts.Theme)
+	}
 	if ts.Owner.Name != "carol" || ts.HeadStart != 0.1 {
 		t.Fatalf("track-start = %+v, want carol owner with 0.1 s head start", ts)
 	}
@@ -90,8 +95,8 @@ func TestThemePick(t *testing.T) {
 	send(r, ctrl, "validate", obj{"correct": true})
 	var res answerResult
 	expect(t, ctrl, "answer-result", &res)
-	if res.Points != 30 {
-		t.Fatalf("points = %d, want 10 + 20 bonus", res.Points)
+	if res.Points != 35 {
+		t.Fatalf("points = %d, want 10 × 1.5 for the theme + 20 bonus", res.Points)
 	}
 
 	// Next picks rotate; en is used up, then fr runs out and the fourth pick is skipped.
@@ -207,7 +212,7 @@ func TestJokersAndWagers(t *testing.T) {
 	m["game"] = obj{"tiebreak": obj{"type": "sudden-death"}}
 	m["rounds"] = list{
 		obj{"name": "Tubes", "selection": "sequence", "tracks": list{"t1"}, "rules": obj{"scoring": obj{"type": "fixed", "max": 50}}},
-		obj{"name": "Finale", "selection": "sequence", "tracks": list{"t2"}, "rules": obj{"scoring": obj{"type": "wager"}, "jokers": obj{"double": 0}}},
+		obj{"name": "Finale", "selection": "sequence", "tracks": list{"t2"}, "rules": obj{"answer": obj{"rebound": "all", "attempts": 2}, "scoring": obj{"type": "wager"}, "jokers": obj{"double": 0}}},
 	}
 	r := newRoom(t, m)
 	alice := newPlayer(t, r, "alice")
@@ -294,11 +299,42 @@ func TestJokersAndWagers(t *testing.T) {
 	if res.Points != -60 {
 		t.Fatalf("wrong answer = %d, want the wager lost", res.Points)
 	}
+	send(r, alice, "buzz", nil)
+	expect(t, ctrl, "buzz-accepted", nil)
+	send(r, ctrl, "validate", obj{"correct": true})
+	expect(t, ctrl, "answer-result", &res)
+	if res.Points != 0 {
+		t.Fatalf("second answer = %d, want the wager settled once", res.Points)
+	}
 	send(r, ctrl, "skip", nil)
 	var end gameEnd
 	expect(t, ctrl, "game-end", &end)
 	if !reflect.DeepEqual(end.Results, []result{{Name: "alice", Score: 40}}) {
 		t.Fatalf("results = %+v, want alice 100 - 60", end.Results)
+	}
+}
+
+// A capped bet is open to everyone up to the cap, even with no points.
+func TestWagerCap(t *testing.T) {
+	m := themedManifest("fr", "fr")
+	delete(m["tracks"].(list)[0].(obj), "themes") // a final track has no theme to announce
+	m["rounds"] = list{obj{"name": "Finale", "selection": "sequence", "tracks": list{"t1"}, "rules": obj{"scoring": obj{"type": "wager", "wagerMax": 30}}}}
+	r := newRoom(t, m)
+	alice := newPlayer(t, r, "alice")
+	ctrl, _ := launch(t, r, obj{"pack": "basic"}, alice)
+	var wager struct{ Limits []struct{ Max int } }
+	expect(t, ctrl, "wager-request", &wager)
+	if len(wager.Limits) != 1 || wager.Limits[0].Max != 30 {
+		t.Fatalf("wager-request = %+v, want alice up to the cap of 30", wager)
+	}
+	send(r, alice, "wager", obj{"amount": 31})
+	expectError(t, alice, "invalid-wager")
+	send(r, alice, "wager", obj{"amount": 30})
+	expect(t, ctrl, "wagered", nil)
+	var ts trackStart
+	expect(t, ctrl, "track-start", &ts)
+	if ts.Theme != "" {
+		t.Fatalf("track-start theme = %q, want none", ts.Theme)
 	}
 }
 

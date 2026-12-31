@@ -67,7 +67,7 @@ export function applyType(r: Data, t: RoundType) {
 const defaults: Data = {
   duration: 30,
   answer: { mode: 'buzz', via: 'oral', answerTime: 10, pauseOnBuzz: true, attempts: 1, wrongLockout: 0, rebound: 'others', fuzziness: 0.2, partial: 'each', incompletePenalty: 0 },
-  scoring: { type: 'speed', max: 100, min: 20, ranks: [100, 60, 30], wrongPenalty: 0, reboundBonus: 0 },
+  scoring: { type: 'speed', max: 100, min: 20, ranks: [100, 60, 30], wrongPenalty: 0, reboundBonus: 0, wagerMax: 0 },
   owner: { headStart: 0, othersLast: 0, exclusive: false, othersBonus: 0, othersMultiplier: 1, stolenPenalty: 0, stolenLosesPoints: false },
   jokers: { double: 0 },
 }
@@ -126,7 +126,7 @@ export function describe(m: Data, r?: Data): string[] {
   if (s.type === 'speed') out.push(`Un élément trouvé (artiste, titre…) rapporte ${s.max} points tout de suite, puis de moins en moins jusqu'à ${s.min}.`)
   if (s.type === 'fixed') out.push(`Un élément trouvé (artiste, titre…) rapporte ${s.max} points.`)
   if (s.type === 'rank') out.push(`Les premiers à trouver marquent ${s.ranks.join(', ')} points.`)
-  if (s.type === 'wager') out.push(`Avant chaque extrait, chaque ${who} mise de ses points : gagnés si bonne réponse, perdus sinon.`)
+  if (s.type === 'wager') out.push(`Avant chaque extrait, chaque ${who} mise ${s.wagerMax > 0 ? `jusqu'à ${s.wagerMax} points` : 'de ses points'} : gagnés ou perdus une seule fois, sur sa première réponse.`)
   if (s.wrongPenalty > 0) out.push(`Une erreur coûte ${s.wrongPenalty} points.`)
   if (s.reboundBonus > 0) out.push(`+${s.reboundBonus} points pour qui trouve après l'erreur d'un autre.`)
   if (rules.jokers.double > 0) out.push(`Jokers « double » permis : ${rules.jokers.double} par ${who} et par partie.`)

@@ -2116,6 +2116,15 @@ body[data-turn='wait'] {
   padding-block: 10vh;
 }
 
+/* Before a track plays: its theme and what to find. */
+.intro.brief {
+  padding-block: 4vh;
+}
+
+.intro.brief .d {
+  margin-block: 1.5vh;
+}
+
 .intro .d {
   font-size: min(18vh, 10vw);
   margin-block: 2rem;
@@ -3555,6 +3564,11 @@ body[data-turn='wait'] {
 
 .host .rules li {
   break-inside: avoid;
+}
+
+/* A round with many rules (team draw and theme pick) still fits the TV. */
+.host .rules.many {
+  font-size: min(2vh, 1.2vw);
 }
 
 .host .round-intro {

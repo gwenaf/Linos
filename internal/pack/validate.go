@@ -59,6 +59,8 @@ func (p *Pack) validate() error {
 			v.fail("themes[%d].id is required", i)
 		case themes[t.ID]:
 			v.fail("themes[%d].id %q is duplicated", i, t.ID)
+		case t.OthersMultiplier != nil && *t.OthersMultiplier < 1:
+			v.fail("themes[%d].othersMultiplier must be at least 1", i)
 		}
 		themes[t.ID] = true
 	}
@@ -213,6 +215,9 @@ func (v *validator) scoring(at string, s *Scoring) {
 	v.optionalOneOf(at+".type", s.Type, "speed", "fixed", "rank", "wager")
 	if s.Max != nil && s.Min != nil && *s.Min > *s.Max {
 		v.fail("%s.min exceeds max", at)
+	}
+	if s.WagerMax != nil && *s.WagerMax < 0 {
+		v.fail("%s.wagerMax cannot be negative", at)
 	}
 }
 

@@ -127,9 +127,10 @@ func themePickGame(t *testing.T, round obj, rules obj, names ...string) (r *Room
 }
 
 type ownedStart struct {
-	Total   int `json:"total"`
-	Owner   *unitMsg
-	Guesses []struct {
+	Total       int `json:"total"`
+	RoundTracks int `json:"roundTracks"`
+	Owner       *unitMsg
+	Guesses     []struct {
 		Answers []string `json:"answers"`
 	} `json:"guesses"`
 }
@@ -144,8 +145,8 @@ func TestWholeThemePick(t *testing.T) {
 	for _, want := range []string{"t1", "t2", "t3"} {
 		var ts ownedStart
 		expect(t, ctrl, "track-start", &ts)
-		if ts.Owner == nil || ts.Owner.Name != "alice" || ts.Guesses[0].Answers[0] != want || ts.Total != 4 {
-			t.Fatalf("track-start = %+v, want %s owned by alice, 4 tracks in all", ts, want)
+		if ts.Owner == nil || ts.Owner.Name != "alice" || ts.Guesses[0].Answers[0] != want || ts.Total != 4 || ts.RoundTracks != 4 {
+			t.Fatalf("track-start = %+v, want %s owned by alice, 4 tracks in all, bob's pick counted ahead", ts, want)
 		}
 		send(r, host, "media-started", nil)
 		send(r, ctrl, "skip", nil)

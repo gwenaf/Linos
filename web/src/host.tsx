@@ -131,7 +131,14 @@ conn.on('eliminated', (d) => {
 conn.on('tiebreak', (d) => (tiebreak.value = d.units.map(unitName)))
 // When the owner's own buzz ends its advantage, the news waits for its answer.
 let openToAll = false
+// ownerAlone: the theme owner still plays alone. shortcut: a TV reloaded mid-track goes by the clock only.
+const ownerAlone = signal(false)
+// briefing: a new track first shows what to find, for BRIEF ms, and its media waits.
+const BRIEF = 4000
+const briefing = signal(false)
+let briefTimer = 0
 conn.on('head-start-over', () => {
+  ownerAlone.value = false
   if (holder.value) openToAll = true
   else banner.value = 'À tous de jouer !'
 })
@@ -167,6 +174,10 @@ conn.on('round-start', (d) => {
   roundBefore = { ...scores.value }
 })
 conn.on('track-start', (d) => {
+  ownerAlone.value = !!d.owner && d.headStart > 0
+  briefing.value = true
+  clearTimeout(briefTimer)
+  briefTimer = window.setTimeout(() => (briefing.value = false), BRIEF)
   draft.value = null
   clockBase = 0
   clockSince = null
@@ -541,7 +552,7 @@ function RoundIntro({ d, after }: { d: Data; after: boolean }) {
       </p>
       <p class="cap">{howToAnswer(d)}</p>
       {!after && (
-        <ul class="rules">
+        <ul class={explain(d).length > 10 ? 'rules many' : 'rules'}>
           {explain(d).map((line) => (
             <li key={line}>{line}</li>
           ))}
@@ -649,7 +660,7 @@ function Wagers() {
             <br />
             vos mises
           </h1>
-          <p class="holder">{limits.some((l) => l.team) ? 'Chaque équipe' : 'Chacun'} mise jusqu'à son score, en secret, sur son téléphone.</p>
+          <p class="holder">{limits.some((l) => l.team) ? 'Chaque équipe' : 'Chacun'} mise jusqu'à {limits.length > 1 && limits.every((l) => l.max === limits[0].max) ? `${limits[0].max} points` : 'son score'}, en secret, sur son téléphone.</p>
           <p class="holder good">Juste : + la mise</p>
           <p class="holder bad">Raté : − la mise</p>
         </div>
@@ -876,7 +887,7 @@ function TrackView() {
       // Joining mid-track: resume the media where the server clock is.
       v.currentTime = t.start + (startedBefore === t.index ? clockNow() * t.playbackRate : 0)
       v.playbackRate = t.playbackRate
-      v.play().catch(() => {})
+      if (!briefing.value) v.play().catch(() => {})
     })
   }, [t.index])
 
@@ -897,7 +908,7 @@ function TrackView() {
       effect(() => {
         const v = video.current
         if (!v) return
-        if (paused.value || holderStops() || outroOver.current) v.pause()
+        if (briefing.value || paused.value || holderStops() || outroOver.current) v.pause()
         else v.play().catch(() => {})
       }),
     [t.index],
@@ -989,23 +1000,20 @@ function TrackView() {
             </p>
           )}
           {!live.value && !ended.value && (
-            <div class="intro">
-              {round.value && (
-                <p class="cap muted">
-                  Manche {round.value.index + 1}
-                  {roundNames.value.length > 0 && ` / ${roundNames.value.length}`}
+            <div class="intro brief">
+              <p class="cap">{t.theme ?? round.value?.name ?? 'Prêts ?'}</p>
+              <p class="cap muted">À trouver</p>
+              {t.guesses.map((g: Data) => (
+                <p class="d" key={g.label} style={{ fontSize: `min(11vh, ${62 / Math.max(8, ...t.guesses.map((x: Data) => x.label.length))}vw)` }}>
+                  {g.label}
                 </p>
-              )}
-              <p class="d" style={{ fontSize: `min(12vh, ${62 / Math.max(8, (round.value?.name ?? '').length)}vw)` }}>
-                {round.value?.name ?? 'Prêts ?'}
-              </p>
-              <p class="cap">Écoutez bien…</p>
+              ))}
             </div>
           )}
           {live.value && !ended.value && (
             <>
               <p>
-                {t.mode === 'buzz' && clockRunning.value && !holder.value && <span class="tag fill-good">✓ Buzz ouverts</span>}
+                {t.mode === 'buzz' && clockRunning.value && !holder.value && <span class="tag fill-good">{ownerAlone.value ? `✓ Buzz : ${unitName(t.owner)} seul` : '✓ Buzz ouverts'}</span>}
               </p>
               <div class={holder.value ? 'clock held' : 'clock'}>
                 <span class="d countdown">{Math.max(0, Math.ceil(t.duration - elapsed.value))}</span>
