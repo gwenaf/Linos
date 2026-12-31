@@ -38,9 +38,11 @@ type rules struct {
 	othersBonus int
 	// A team finding on another's theme: its points are multiplied, the owner loses a fixed penalty
 	// and, with stolenLoses, what that team won.
-	othersMultiplier float64
-	stolenPenalty    int
-	stolenLoses      bool
+	othersMultiplier int
+	// multiplier is the one of the track's theme, for every point found on it.
+	multiplier    float64
+	stolenPenalty int
+	stolenLoses   bool
 	// partial is "each" (every guess validated pays) or "all" (an answer missing guesses is wrong);
 	// incompletePenalty is taken from an answer that leaves guesses unfound.
 	partial           string
@@ -124,7 +126,7 @@ func (r rules) with(p *pack.Rules) rules {
 			r.othersBonus = *o.OthersBonus
 		}
 		if o.OthersMultiplier != nil {
-			r.othersMultiplier = float64(*o.OthersMultiplier)
+			r.othersMultiplier = *o.OthersMultiplier
 		}
 		if o.StolenPenalty != nil {
 			r.stolenPenalty = *o.StolenPenalty
@@ -309,8 +311,9 @@ func (r *Room) startTrack() {
 		r.rules.headStart = max(r.rules.duration-r.rules.othersLast, 0)
 	}
 	r.headStartOver = r.owner == nil || r.rules.headStart == 0
-	if th := r.trackTheme(); th != nil && th.OthersMultiplier != nil {
-		r.rules.othersMultiplier *= *th.OthersMultiplier
+	r.rules.multiplier = 1
+	if th := r.trackTheme(); th != nil && th.Multiplier != nil {
+		r.rules.multiplier = *th.Multiplier
 	}
 	r.sendTrackStart()
 }

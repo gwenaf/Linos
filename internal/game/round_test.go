@@ -23,7 +23,7 @@ type unitMsg struct {
 
 func TestThemePick(t *testing.T) {
 	m := themedManifest("fr", "fr", "en")
-	m["themes"].(list)[1].(obj)["othersMultiplier"] = 1.5 // stealing on the English theme pays more
+	m["themes"].(list)[1].(obj)["multiplier"] = 1.5 // the English theme is harder: it pays more
 	m["rounds"] = list{obj{
 		"name": "Choix", "selection": "theme-pick", "themes": list{"fr", "en"}, "count": 4,
 		"rules": obj{"owner": obj{"headStart": 0.1, "othersBonus": 20}, "scoring": obj{"type": "fixed", "max": 10}},

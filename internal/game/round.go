@@ -349,8 +349,12 @@ func (r *Room) pointsFor(u any, g *pack.Guess, correct bool, elapsed time.Durati
 	default:
 		points = gr.max
 	}
+	// A harder theme pays more, to its picker as to the others; a bet stays what was bet.
+	if correct && gr.scoringType != "wager" {
+		points = int(math.Round(float64(points) * r.rules.multiplier))
+	}
 	if correct && r.owner != nil && u != r.owner {
-		points = int(math.Round(float64(points)*r.rules.othersMultiplier)) + r.rules.othersBonus
+		points = points*r.rules.othersMultiplier + r.rules.othersBonus
 	}
 	if correct && r.wrongs > 0 {
 		points += gr.reboundBonus

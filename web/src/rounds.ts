@@ -145,15 +145,31 @@ export function describe(m: Data, r?: Data): string[] {
   return out
 }
 
-// explain tells the players how the round just announced (round-start) plays: with teams, how they
-// score and answer first, then the rules of the round.
+// explain sums up, in a few short lines, what the players must know before the round just announced
+// (round-start) starts. How answers are given is said above it; describe tells every rule, in the editor.
 export function explain(d: Data): string[] {
   if (!d.round) return []
-  const rules = describe({ rules: d.rules, themes: d.themes, game: { players: { teams: d.teams ? 'required' : 'none' } } }, { ...d.round, tracks: Array(d.tracks) })
-  if (!d.teams) return rules
-  return [
-    ...(d.round.draw ? ['Chaque équipe part avec la moyenne des points de ses joueurs.', 'À la fin de la manche, les équipes sont défaites : chacun retrouve ses points, plus les gains de son équipe.'] : []),
-    "Les points vont à l'équipe. Une seule réponse par équipe : qui buzze ou répond engage ses coéquipiers.",
-    ...rules,
-  ]
+  const r = d.round
+  const { scoring: s, owner: o, jokers: j } = merge(merge(defaults, d.rules), r.rules)
+  const who = d.teams ? 'équipe' : 'joueur'
+  const out: string[] = []
+  if (r.draw) out.push('Équipes le temps de cette manche : chacun garde ses points, plus les gains de son équipe.')
+  else if (d.teams) out.push("Une réponse par équipe, les points vont à l'équipe.")
+  if (r.selection === 'theme-pick') {
+    out.push(r.pickScope === 'theme' ? `Chaque ${who} choisit un thème et en joue toutes les questions.` : `Chaque ${who} à son tour choisit un thème : une question.`)
+    if (o.exclusive) out.push('Seul qui a choisi le thème peut répondre.')
+    else {
+      if (o.othersLast > 0) out.push(`Sur son thème, on joue seul. Les autres : après son buzz, ou les ${o.othersLast} dernières secondes.`)
+      else if (o.headStart > 0) out.push(`Sur son thème, ${o.headStart} s d'avance.`)
+      if (o.othersBonus > 0 || o.othersMultiplier > 1) out.push("Trouver sur le thème d'un autre rapporte plus.")
+    }
+  }
+  if (s.type === 'speed') out.push(`${s.max} points par élément trouvé, moins si on tarde.`)
+  if (s.type === 'fixed') out.push(`${s.max} points par élément trouvé.`)
+  if (s.type === 'rank') out.push(`Les plus rapides marquent ${s.ranks.join(', ')} points.`)
+  if (s.type === 'wager') out.push(`Avant chaque extrait, on mise ${s.wagerMax > 0 ? `jusqu'à ${s.wagerMax} points` : 'de ses points'} : la première réponse les gagne ou les perd.`)
+  if (s.wrongPenalty > 0) out.push(`Une erreur coûte ${s.wrongPenalty} points.`)
+  if (j.double > 0) out.push(`Joker « double » : ${j.double} par ${who}.`)
+  if (r.eliminate > 0) out.push(`En fin de manche, ${r.eliminate === 1 ? 'le dernier est éliminé' : `les ${r.eliminate} derniers sont éliminés`}.`)
+  return out
 }

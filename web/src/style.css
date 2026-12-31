@@ -2153,6 +2153,46 @@ body[data-turn='wait'] {
   line-height: 1;
 }
 
+/* Theme difficulty, on the TV tiles and the phone's choices: green, yellow, red. The legend says what each pays. */
+.theme-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3em 1.5em;
+  margin: 0.5rem 0 0;
+  font-weight: 800;
+}
+
+.theme-legend span {
+  color: var(--level);
+}
+
+.host .theme-legend {
+  font-size: min(3.2vh, 2vw);
+}
+
+.level-easy {
+  --level: var(--good);
+}
+
+.level-hard {
+  --level: var(--warn);
+}
+
+.level-harder {
+  --level: var(--bad);
+}
+
+.theme-tiles li[class*='level-'] {
+  border-color: var(--level);
+  color: var(--level);
+}
+
+.play .choices button[class*='level-'] {
+  background: var(--level);
+  border-color: var(--level);
+  color: var(--ink);
+}
+
 .wagers {
   list-style: none;
   padding: 0;
@@ -2542,6 +2582,19 @@ body[data-turn='wait'] {
   color: var(--ink);
   margin: 0.3rem 0;
   min-height: 4rem;
+}
+
+/* Many themes to pick from: smaller, so the captain sees them all without scrolling. */
+.play .choices.many h1.d {
+  font-size: 1.6rem;
+  margin-block: 0.4rem;
+}
+
+.play .choices.many button {
+  font-size: 1.05rem;
+  min-height: 0;
+  margin: 0.2rem 0;
+  padding: 0.5rem 0.7rem;
 }
 
 .stake {
@@ -3564,11 +3617,6 @@ body[data-turn='wait'] {
 
 .host .rules li {
   break-inside: avoid;
-}
-
-/* A round with many rules (team draw and theme pick) still fits the TV. */
-.host .rules.many {
-  font-size: min(2vh, 1.2vw);
 }
 
 .host .round-intro {

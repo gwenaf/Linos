@@ -48,7 +48,7 @@ func TestValidationErrors(t *testing.T) {
 		{"incomplete penalty", func(m obj) { m["rules"] = obj{"answer": obj{"incompletePenalty": -1}} }, "incompletePenalty cannot be negative"},
 		{"others multiplier", func(m obj) { m["rules"] = obj{"owner": obj{"othersMultiplier": 0}} }, "othersMultiplier must be at least 1"},
 		{"wager max", func(m obj) { m["rules"] = obj{"scoring": obj{"wagerMax": -1}} }, "wagerMax cannot be negative"},
-		{"theme multiplier", func(m obj) { m["themes"].(list)[0].(obj)["othersMultiplier"] = 0.5 }, "themes[0].othersMultiplier must be at least 1"},
+		{"theme multiplier", func(m obj) { m["themes"].(list)[0].(obj)["multiplier"] = 0.5 }, "themes[0].multiplier must be at least 1"},
 		{"others last", func(m obj) { m["rules"] = obj{"owner": obj{"othersLast": -1}} }, "othersLast cannot be negative"},
 		{"stolen penalty", func(m obj) { m["rules"] = obj{"owner": obj{"stolenPenalty": -5}} }, "stolenPenalty cannot be negative"},
 		{"pick scope", func(m obj) {

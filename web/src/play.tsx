@@ -2,7 +2,7 @@ import { computed, effect, signal } from '@preact/signals'
 import { useState } from 'preact/hooks'
 import { explain } from './rounds'
 import { connect, store, type Data } from './ws'
-import { AnswerClock, Answers, Banner, Glyph, Results, TimeBar, chooserName, scoreKey, scoreTable, followRoundIntro, howToAnswer, roundIntro, setTeams, signed, unitName } from './ui'
+import { AnswerClock, Answers, Banner, Glyph, Results, TimeBar, chooserName, scoreKey, scoreTable, followRoundIntro, howToAnswer, roundIntro, setTeams, signed, themeLevel, byDifficulty, ThemeLegend, unitName } from './ui'
 
 const TOKEN = 'linos-player'
 // A reconnection invite (QR code shown by control) replaces a lost token, once.
@@ -530,10 +530,11 @@ function Game() {
       )}
       {pick.value &&
         (pick.value.chooser === me.value ? (
-          <div class="choices">
+          <div class={pick.value.themes.length > 6 ? 'choices many' : 'choices'}>
             <h1 class="d">Choisissez le thème</h1>
-            {pick.value.themes.map((th: Data) => (
-              <button key={th.id} onClick={() => conn.send('pick-theme', { theme: th.id })}>
+            <ThemeLegend themes={pick.value.themes} />
+            {byDifficulty(pick.value.themes).map((th: Data) => (
+              <button key={th.id} class={themeLevel(th, pick.value.themes)} onClick={() => conn.send('pick-theme', { theme: th.id })}>
                 {th.name}
               </button>
             ))}

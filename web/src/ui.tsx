@@ -35,6 +35,32 @@ export function Qr({ url, caption }: { url: string; caption: string }) {
 }
 
 /** Display label of a team or solo player payload ({team} or {name}). */
+// themeLevel colours a theme by its difficulty, read from its points multiplier: easy, hard (above ×1)
+// or harder (×2 and more). No class when no theme of the list is harder than another.
+const themeFactor = (t: Data): number => t.multiplier ?? 1
+export function themeLevel(th: Data, all: Data[]): string {
+  if (!all.some((t) => themeFactor(t) > 1)) return ''
+  return themeFactor(th) >= 2 ? 'level-harder' : themeFactor(th) > 1 ? 'level-hard' : 'level-easy'
+}
+
+// byDifficulty lists themes from the easiest to the hardest, in pack order within a difficulty.
+export const byDifficulty = (themes: Data[]): Data[] => [...themes].sort((a, b) => themeFactor(a) - themeFactor(b))
+
+// ThemeLegend says once what each colour pays, instead of on every theme.
+export function ThemeLegend({ themes }: { themes: Data[] }) {
+  const factors = [...new Set(themes.map(themeFactor))].sort((a, b) => a - b)
+  if (factors.length < 2) return null
+  return (
+    <p class="theme-legend">
+      {factors.map((k) => (
+        <span key={k} class={themeLevel({ multiplier: k }, themes)}>
+          ■ points ×{String(k).replace('.', ',')}
+        </span>
+      ))}
+    </p>
+  )
+}
+
 export function unitName(d: Data): string {
   return d.team ?? d.name
 }
