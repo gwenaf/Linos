@@ -10,6 +10,7 @@ type trackStart struct {
 	Index        int             `json:"index"`
 	Total        int             `json:"total"`
 	Round        int             `json:"round"`
+	Theme        string          `json:"theme"`
 	Media        string          `json:"media"`
 	PlaybackRate float64         `json:"playbackRate"`
 	Next         json.RawMessage `json:"next"`

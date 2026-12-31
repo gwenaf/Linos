@@ -15,6 +15,7 @@ import (
 
 	"github.com/gwenaf/linos/internal/game"
 	"github.com/gwenaf/linos/internal/network"
+	"github.com/gwenaf/linos/internal/tags"
 	"github.com/gwenaf/linos/internal/ws"
 )
 
@@ -81,6 +82,26 @@ func New(room *game.Room, web fs.FS, opts Options) http.Handler {
 		defer f.Close()
 		inert(w)
 		http.ServeContent(w, r, name, time.Time{}, f)
+	}))
+
+	// The jacket embedded in a track's file, which the TV shows once the track has ended.
+	mux.HandleFunc("GET /cover/{name...}", hostOnly(func(w http.ResponseWriter, r *http.Request) {
+		f, err := room.Media(r.PathValue("name"))
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		defer f.Close()
+		data := tags.Cover(f)
+		// The type is read from the bytes, not trusted from the tag: only a real picture is served.
+		kind := http.DetectContentType(data)
+		if kind != "image/jpeg" && kind != "image/png" && kind != "image/webp" {
+			http.NotFound(w, r)
+			return
+		}
+		inert(w)
+		w.Header().Set("Content-Type", kind)
+		w.Write(data)
 	}))
 
 	mux.HandleFunc("GET /api/join", hostOnly(func(w http.ResponseWriter, r *http.Request) {

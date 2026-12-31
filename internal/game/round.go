@@ -240,14 +240,22 @@ func (r *Room) wagerPayload() map[string]any {
 	for _, u := range r.playingUnits() {
 		l := unitPayload(u)
 		_, placed := r.wagers[u]
-		l["max"] = max(unitScore(u), 0)
+		l["max"] = r.wagerLimit(u)
 		l["placed"] = placed
 		limits = append(limits, l)
 	}
 	return map[string]any{"limits": limits}
 }
 
-// wager records a bet up to the unit's score; the track starts once every playing unit has bet.
+// wagerLimit is the most unit u may bet: the round's cap, the same for all, or without one its score.
+func (r *Room) wagerLimit(u any) int {
+	if m := r.playlist[r.current].rules.wagerMax; m > 0 {
+		return m
+	}
+	return max(unitScore(u), 0)
+}
+
+// wager records a bet up to the unit's limit; the track starts once every playing unit has bet.
 func (r *Room) wager(c *Client, m Message) {
 	var d struct {
 		Amount *int `json:"amount"`
@@ -263,8 +271,8 @@ func (r *Room) wager(c *Client, m Message) {
 	case r.trackState != trackWagering || c.player.name == "" || !r.inPlay(u):
 		r.sendError(c, "wrong-state", "no wager expected from you")
 		return
-	case *d.Amount < 0 || *d.Amount > max(unitScore(u), 0):
-		r.sendError(c, "invalid-wager", "bet between 0 and your score")
+	case *d.Amount < 0 || *d.Amount > r.wagerLimit(u):
+		r.sendError(c, "invalid-wager", "bet between 0 and your limit")
 		return
 	}
 	r.wagers[u] = *d.Amount
@@ -323,7 +331,9 @@ func (r *Room) pointsFor(u any, g *pack.Guess, correct bool, elapsed time.Durati
 	var points int
 	switch {
 	case gr.scoringType == "wager":
+		// A bet is settled once per track, by the unit's first answer.
 		points = r.wagers[u]
+		delete(r.wagers, u)
 		if !correct {
 			points = -points
 		}
@@ -340,7 +350,7 @@ func (r *Room) pointsFor(u any, g *pack.Guess, correct bool, elapsed time.Durati
 		points = gr.max
 	}
 	if correct && r.owner != nil && u != r.owner {
-		points = points*r.rules.othersMultiplier + r.rules.othersBonus
+		points = int(math.Round(float64(points)*r.rules.othersMultiplier)) + r.rules.othersBonus
 	}
 	if correct && r.wrongs > 0 {
 		points += gr.reboundBonus

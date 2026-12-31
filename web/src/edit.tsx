@@ -472,6 +472,7 @@ function Rules({ o }: { o: Data }) {
         <legend>Thème choisi</legend>
         <div class="fields">
           <Num o={o} path={r('owner', 'headStart')} label="Avance du choisisseur (s)" base={base} />
+          <Num o={o} path={r('owner', 'othersLast')} label="Seul jusqu'à son buzz, les autres aux dernières (s)" base={base} />
           <Pick o={o} path={r('owner', 'exclusive')} label="Exclusif" options={yesNo} bool base={base} />
           <Num o={o} path={r('owner', 'othersBonus')} label="Bonus des autres" int base={base} />
           <Num o={o} path={r('owner', 'othersMultiplier')} label="Points des autres multipliés par" int base={base} />

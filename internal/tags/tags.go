@@ -201,6 +201,15 @@ func read(p string) info {
 	return i
 }
 
+// Cover returns the picture embedded in an audio file's tags, its jacket, or nil.
+func Cover(f io.ReadSeeker) []byte {
+	m, err := tag.ReadFrom(f)
+	if err != nil || m.Picture() == nil {
+		return nil
+	}
+	return m.Picture().Data
+}
+
 // Guesses proposes the artist and title to guess from a file's tags or name.
 func Guesses(path string) []pack.Guess {
 	i := read(path)

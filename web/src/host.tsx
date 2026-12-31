@@ -129,7 +129,19 @@ conn.on('eliminated', (d) => {
   if (d.units.length) banner.value = `Éliminé : ${d.units.map(unitName).join(', ')}`
 })
 conn.on('tiebreak', (d) => (tiebreak.value = d.units.map(unitName)))
-conn.on('head-start-over', () => (banner.value = 'À tous de jouer !'))
+// When the owner's own buzz ends its advantage, the news waits for its answer.
+let openToAll = false
+// ownerAlone: the theme owner still plays alone. shortcut: a TV reloaded mid-track goes by the clock only.
+const ownerAlone = signal(false)
+// briefing: a new track first shows what to find, for BRIEF ms, and its media waits.
+const BRIEF = 4000
+const briefing = signal(false)
+let briefTimer = 0
+conn.on('head-start-over', () => {
+  ownerAlone.value = false
+  if (holder.value) openToAll = true
+  else banner.value = 'À tous de jouer !'
+})
 conn.on('configured', (d) => {
   title.value = d.title
   roundNames.value = d.rounds ?? []
@@ -162,6 +174,10 @@ conn.on('round-start', (d) => {
   roundBefore = { ...scores.value }
 })
 conn.on('track-start', (d) => {
+  ownerAlone.value = !!d.owner && d.headStart > 0
+  briefing.value = true
+  clearTimeout(briefTimer)
+  briefTimer = window.setTimeout(() => (briefing.value = false), BRIEF)
   draft.value = null
   clockBase = 0
   clockSince = null
@@ -198,6 +214,8 @@ conn.on('buzz-accepted', (d) => {
 let verdictTimer: ReturnType<typeof setTimeout> | undefined
 conn.on('answer-result', (d) => {
   holder.value = null
+  if (openToAll) banner.value = 'À tous de jouer !'
+  openToAll = false
   drawing.value = null
   verdict.value = d
   if (d.correct) {
@@ -210,6 +228,8 @@ conn.on('answer-result', (d) => {
 })
 conn.on('lockout', (d) => (lockedUntil.value = { ...lockedUntil.value, [unitName(d)]: clockNow() + d.duration }))
 conn.on('track-end', (d) => {
+  openToAll = false
+  if (banner.value === 'À tous de jouer !') banner.value = ''
   // Answers typed on phones stay hidden during the track: the end tells who found what.
   const found: Record<string, Data[]> = { ...foundBy.value }
   const wrong: Record<string, Data> = {}
@@ -291,9 +311,9 @@ export default function Host() {
 }
 
 // TvBar is the top bar of every TV screen: the name, what is going on, where we are.
-// Launch cinematic: the seven strings of Linos' lyre are drawn, a hand plays the opening of the Seikilos
-// song, the oldest Greek melody that survives whole, and the name rises on its last chord. Times are
-// seconds from the start; the name and caption follow the same clock in style.css (.cinematic).
+// Launch cinematic: the seven strings of Linos' lyre are drawn, a hand plucks them in silence to the
+// rhythm of the Seikilos song, the oldest Greek melody that survives whole, and the name rises on its
+// last chord. Times are seconds from the start; the name follows the same clock in style.css (.cinematic).
 const cinematic = signal(false)
 // The scale of the song, an octave down for a warmer string: e g a b c# d e'.
 const STRINGS = [164.81, 196, 220, 246.94, 277.18, 293.66, 329.63]
@@ -441,9 +461,6 @@ function TeamDraw({ d }: { d: Data }) {
 function Cinematic() {
   const canvas = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
-    const audio = new AudioContext()
-    for (const [s, at, strength] of PLUCKS) pluck(audio, s, strength, at)
-
     const c = canvas.current!
     const g = c.getContext('2d')!
     const started = performance.now()
@@ -501,14 +518,12 @@ function Cinematic() {
     return () => {
       cancelAnimationFrame(frame)
       removeEventListener('keydown', end)
-      audio.close()
     }
   }, [])
   return (
     <main class="host cinematic" onClick={() => (cinematic.value = false)}>
       <canvas ref={canvas} aria-hidden="true" />
       <h1 class="logo">Linos</h1>
-      <p class="cap">ΛΙΝΟΣ · maître d’Orphée</p>
     </main>
   )
 }
@@ -537,7 +552,7 @@ function RoundIntro({ d, after }: { d: Data; after: boolean }) {
       </p>
       <p class="cap">{howToAnswer(d)}</p>
       {!after && (
-        <ul class="rules">
+        <ul class={explain(d).length > 10 ? 'rules many' : 'rules'}>
           {explain(d).map((line) => (
             <li key={line}>{line}</li>
           ))}
@@ -645,7 +660,7 @@ function Wagers() {
             <br />
             vos mises
           </h1>
-          <p class="holder">{limits.some((l) => l.team) ? 'Chaque équipe' : 'Chacun'} mise jusqu'à son score, en secret, sur son téléphone.</p>
+          <p class="holder">{limits.some((l) => l.team) ? 'Chaque équipe' : 'Chacun'} mise jusqu'à {limits.length > 1 && limits.every((l) => l.max === limits[0].max) ? `${limits[0].max} points` : 'son score'}, en secret, sur son téléphone.</p>
           <p class="holder good">Juste : + la mise</p>
           <p class="holder bad">Raté : − la mise</p>
         </div>
@@ -784,6 +799,25 @@ function Podium({ data }: { data: Data }) {
   )
 }
 
+// useJackets returns the pictures embedded in the tags of the given audio files, once loaded:
+// a file without one is left out.
+function useJackets(files: (string | undefined)[]) {
+  const [found, setFound] = useState<string[]>([])
+  const urls = files.filter((f): f is string => !!f && !VIDEO.test(f) && !IMAGE.test(f)).map((f) => f.replace('/media/', '/cover/'))
+  const key = urls.join(' ')
+  useEffect(() => {
+    setFound([])
+    const probes = urls.map((u) => {
+      const img = new Image()
+      img.onload = () => setFound((seen) => urls.filter((x) => x === u || seen.includes(x)))
+      img.src = u
+      return img
+    })
+    return () => probes.forEach((img) => (img.onload = null))
+  }, [key])
+  return found
+}
+
 // Verdict shows who was right or wrong, what they found and the points.
 function Verdict({ d }: { d: Data }) {
   const who = d.team ? `${d.name} (${d.team})` : d.name
@@ -834,7 +868,10 @@ function TrackView() {
   const stepsShown = ended.value ? steps.length : steps.filter((s) => s.at <= elapsed.value).length
   const locked = Object.entries(lockedUntil.value).filter(([, until]) => until > elapsed.value)
   // A track with nothing to look at (sound only) leaves its half of the screen to the standings.
+  // Once the track has ended its jacket shows, and the one of the song played as outro: the
+  // sample, then the hit made with it. A picture set by the pack comes first.
   const picture = VIDEO.test(src) || IMAGE.test(src) || !!effects.image
+  const jackets = useJackets(ended.value && !effects.image ? [t.media, t.outroMedia] : [])
   const holding = !!holder.value && !drawing.value
 
   const reportStarted = () => {
@@ -850,7 +887,7 @@ function TrackView() {
       // Joining mid-track: resume the media where the server clock is.
       v.currentTime = t.start + (startedBefore === t.index ? clockNow() * t.playbackRate : 0)
       v.playbackRate = t.playbackRate
-      v.play().catch(() => {})
+      if (!briefing.value) v.play().catch(() => {})
     })
   }, [t.index])
 
@@ -871,7 +908,7 @@ function TrackView() {
       effect(() => {
         const v = video.current
         if (!v) return
-        if (paused.value || holderStops() || outroOver.current) v.pause()
+        if (briefing.value || paused.value || holderStops() || outroOver.current) v.pause()
         else v.play().catch(() => {})
       }),
     [t.index],
@@ -928,6 +965,13 @@ function TrackView() {
             mediaRef={video}
             onStarted={outroFile ? undefined : reportStarted}
           />
+          {jackets.length > 0 && (
+            <p class="jackets">
+              {jackets.map((j) => (
+                <img key={j} src={j} alt="" />
+              ))}
+            </p>
+          )}
           {steps.length > 0 && (
             <p class="reveal-steps">
               <span class="cap muted">
@@ -956,23 +1000,20 @@ function TrackView() {
             </p>
           )}
           {!live.value && !ended.value && (
-            <div class="intro">
-              {round.value && (
-                <p class="cap muted">
-                  Manche {round.value.index + 1}
-                  {roundNames.value.length > 0 && ` / ${roundNames.value.length}`}
+            <div class="intro brief">
+              <p class="cap">{t.theme ?? round.value?.name ?? 'Prêts ?'}</p>
+              <p class="cap muted">À trouver</p>
+              {t.guesses.map((g: Data) => (
+                <p class="d" key={g.label} style={{ fontSize: `min(11vh, ${62 / Math.max(8, ...t.guesses.map((x: Data) => x.label.length))}vw)` }}>
+                  {g.label}
                 </p>
-              )}
-              <p class="d" style={{ fontSize: `min(12vh, ${62 / Math.max(8, (round.value?.name ?? '').length)}vw)` }}>
-                {round.value?.name ?? 'Prêts ?'}
-              </p>
-              <p class="cap">Écoutez bien…</p>
+              ))}
             </div>
           )}
           {live.value && !ended.value && (
             <>
               <p>
-                {t.mode === 'buzz' && clockRunning.value && !holder.value && <span class="tag fill-good">✓ Buzz ouverts</span>}
+                {t.mode === 'buzz' && clockRunning.value && !holder.value && <span class="tag fill-good">{ownerAlone.value ? `✓ Buzz : ${unitName(t.owner)} seul` : '✓ Buzz ouverts'}</span>}
               </p>
               <div class={holder.value ? 'clock held' : 'clock'}>
                 <span class="d countdown">{Math.max(0, Math.ceil(t.duration - elapsed.value))}</span>

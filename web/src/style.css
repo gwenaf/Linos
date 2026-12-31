@@ -2116,6 +2116,15 @@ body[data-turn='wait'] {
   padding-block: 10vh;
 }
 
+/* Before a track plays: its theme and what to find. */
+.intro.brief {
+  padding-block: 4vh;
+}
+
+.intro.brief .d {
+  margin-block: 1.5vh;
+}
+
 .intro .d {
   font-size: min(18vh, 10vw);
   margin-block: 2rem;
@@ -3486,7 +3495,7 @@ body[data-turn='wait'] {
   padding-inline: 1.25rem;
 }
 
-/* Launch cinematic: the strings are drawn on the canvas; the name rises at 5.1 s and the caption at 6.1 s,
+/* Launch cinematic: the strings are drawn on the canvas; the name rises at 5.1 s,
    on the clock of Cinematic in host.tsx. */
 .host.cinematic {
   position: relative;
@@ -3517,12 +3526,6 @@ body[data-turn='wait'] {
   animation:
     caption-in 0.3s 6.4s both,
     blink 1.1s 6.7s steps(2) infinite;
-}
-
-.cinematic .cap {
-  margin: 0;
-  color: var(--muted);
-  animation: caption-in 1.2s 6.1s ease-out both;
 }
 
 @keyframes name-in {
@@ -3561,6 +3564,11 @@ body[data-turn='wait'] {
 
 .host .rules li {
   break-inside: avoid;
+}
+
+/* A round with many rules (team draw and theme pick) still fits the TV. */
+.host .rules.many {
+  font-size: min(2vh, 1.2vw);
 }
 
 .host .round-intro {
@@ -3769,4 +3777,20 @@ body[data-turn='wait'] {
 
 .host .podium .rest li b {
   white-space: nowrap;
+}
+
+/* Jackets of a track that has ended: one, or two side by side (the sample and the hit made with it). */
+.host .board .jackets {
+  display: flex;
+  gap: 1.5rem;
+  margin: 0 0 1rem;
+}
+
+.host .board .jackets img {
+  flex: 1;
+  min-width: 0;
+  max-width: 50vh;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border: 2px solid var(--text);
 }

@@ -66,8 +66,20 @@ func TestMedia(t *testing.T) {
 	dir := t.TempDir()
 	os.MkdirAll(filepath.Join(dir, "basic"), 0o755)
 	os.WriteFile(filepath.Join(dir, "basic", "manifest.json"), []byte(`{"version":1,"title":"B","tracks":[
-		{"id":"t1","media":"a.mp3","guesses":[{"label":"Titre","type":"text","answers":["x"]}]}]}`), 0o644)
+		{"id":"t1","media":"a.mp3","guesses":[{"label":"Titre","type":"text","answers":["x"]}]},
+		{"id":"t2","media":"b.mp3","guesses":[{"label":"Titre","type":"text","answers":["x"]}]},
+		{"id":"t3","media":"c.mp3","guesses":[{"label":"Titre","type":"text","answers":["x"]}]},
+		{"id":"t4","media":"d.mp3","guesses":[{"label":"Titre","type":"text","answers":["x"]}]}]}`), 0o644)
 	os.WriteFile(filepath.Join(dir, "basic", "a.mp3"), []byte("audio"), 0o644)
+	// An ID3v2.3 tag holding one APIC frame: the jacket, here the first bytes of a PNG or a text.
+	jacket := func(picture string) []byte {
+		body := "\x00image/png\x00\x03\x00" + picture
+		frame := append([]byte{'A', 'P', 'I', 'C', 0, 0, 0, byte(len(body)), 0, 0}, body...)
+		return append([]byte{'I', 'D', '3', 3, 0, 0, 0, 0, 0, byte(len(frame))}, frame...)
+	}
+	os.WriteFile(filepath.Join(dir, "basic", "b.mp3"), jacket("\x89PNG\r\n\x1a\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "basic", "c.mp3"), jacket("<script>"), 0o644)
+	os.WriteFile(filepath.Join(dir, "basic", "d.mp3"), jacket("RIFF\x00\x00\x00\x00WEBPVP8 "), 0o644)
 
 	room := game.NewRoom(dir)
 	ctrl := room.Connect(game.RoleControl)
@@ -82,6 +94,12 @@ func TestMedia(t *testing.T) {
 		{"host machine", "/media/a.mp3", local, http.StatusOK, "audio"},
 		{"phone", "/media/a.mp3", phone, http.StatusForbidden, ""},
 		{"not in manifest", "/media/manifest.json", local, http.StatusNotFound, ""},
+		{"jacket", "/cover/b.mp3", local, http.StatusOK, "PNG"},
+		{"WebP jacket", "/cover/d.mp3", local, http.StatusOK, "WEBP"},
+		{"jacket from a phone", "/cover/b.mp3", phone, http.StatusForbidden, ""},
+		{"no jacket", "/cover/a.mp3", local, http.StatusNotFound, ""},
+		{"jacket that is no picture", "/cover/c.mp3", local, http.StatusNotFound, ""},
+		{"jacket of an unknown file", "/cover/z.mp3", local, http.StatusNotFound, ""},
 	})
 }
 

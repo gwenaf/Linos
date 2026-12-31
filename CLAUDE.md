@@ -14,7 +14,7 @@ Blind test open-source, portable, hors ligne. Un binaire Go unique sert la page 
 
 ```
 cmd/linos/          point d'entrée, câblage uniquement
-internal/server/    HTTP : pages, /ws, /media, /api/*, /qr.png, /edit (/media, /api/* sauf /api/log, /qr.png et /edit réservés au PC hôte)
+internal/server/    HTTP : pages, /ws, /media, /cover, /api/*, /qr.png, /edit (/media, /cover, /api/* sauf /api/log, /qr.png et /edit réservés au PC hôte)
 internal/game/      logique de jeu (salon, lobby, buzz, pistes, scores, états), testable sans réseau
 internal/ws/        transport WebSocket : rôles, lecture/écriture vers game.Room
 internal/network/   adresses IP locales pour le QR code ; règle de pare-feu Windows

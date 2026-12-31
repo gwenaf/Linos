@@ -199,3 +199,19 @@ func TestSaveSkipsIdenticalFiles(t *testing.T) {
 		t.Fatalf("an identical upload must not be kept: %v", err)
 	}
 }
+
+func TestCover(t *testing.T) {
+	// An ID3v2.3 tag holding one APIC frame: type, description, then the picture bytes.
+	body := "\x00image/png\x00\x03\x00PNG"
+	frame := append([]byte{'A', 'P', 'I', 'C', 0, 0, 0, byte(len(body)), 0, 0}, body...)
+	withArt := append([]byte{'I', 'D', '3', 3, 0, 0, 0, 0, 0, byte(len(frame))}, frame...)
+	if got := Cover(bytes.NewReader(withArt)); string(got) != "PNG" {
+		t.Errorf("embedded picture: got %q", got)
+	}
+	if got := Cover(bytes.NewReader(id3("Title", "Artist"))); got != nil {
+		t.Errorf("tags without a picture: got %q", got)
+	}
+	if got := Cover(bytes.NewReader(nil)); got != nil {
+		t.Errorf("no tags: got %q", got)
+	}
+}

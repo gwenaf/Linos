@@ -30,12 +30,15 @@ type rules struct {
 	max, min     int
 	ranks        []int
 	wrongPenalty int
+	wagerMax     int
 	headStart    time.Duration
-	exclusive    bool
-	othersBonus  int
+	// othersLast replaces headStart: the owner alone until its first buzz or the last seconds of the track.
+	othersLast  time.Duration
+	exclusive   bool
+	othersBonus int
 	// A team finding on another's theme: its points are multiplied, the owner loses a fixed penalty
 	// and, with stolenLoses, what that team won.
-	othersMultiplier int
+	othersMultiplier float64
 	stolenPenalty    int
 	stolenLoses      bool
 	// partial is "each" (every guess validated pays) or "all" (an answer missing guesses is wrong);
@@ -111,6 +114,9 @@ func (r rules) with(p *pack.Rules) rules {
 		if o.HeadStart != nil {
 			r.headStart = seconds(*o.HeadStart)
 		}
+		if o.OthersLast != nil {
+			r.othersLast = seconds(*o.OthersLast)
+		}
 		if o.Exclusive != nil {
 			r.exclusive = *o.Exclusive
 		}
@@ -118,7 +124,7 @@ func (r rules) with(p *pack.Rules) rules {
 			r.othersBonus = *o.OthersBonus
 		}
 		if o.OthersMultiplier != nil {
-			r.othersMultiplier = *o.OthersMultiplier
+			r.othersMultiplier = float64(*o.OthersMultiplier)
 		}
 		if o.StolenPenalty != nil {
 			r.stolenPenalty = *o.StolenPenalty
@@ -151,6 +157,9 @@ func (r rules) withScoring(s *pack.Scoring) rules {
 	}
 	if len(s.Ranks) > 0 {
 		r.ranks = s.Ranks
+	}
+	if s.WagerMax != nil {
+		r.wagerMax = *s.WagerMax
 	}
 	if s.ReboundBonus != nil {
 		r.reboundBonus = *s.ReboundBonus
@@ -293,9 +302,15 @@ func (r *Room) startTrack() {
 	r.hiddenResults = nil
 	r.newGuessCycle()
 	r.paused, r.clockStops = 0, 0
-	r.headStartOver = r.owner == nil || r.rules.headStart == 0
 	if d := r.track().Duration; d > 0 {
 		r.rules.duration = seconds(d)
+	}
+	if r.rules.othersLast > 0 {
+		r.rules.headStart = max(r.rules.duration-r.rules.othersLast, 0)
+	}
+	r.headStartOver = r.owner == nil || r.rules.headStart == 0
+	if th := r.trackTheme(); th != nil && th.OthersMultiplier != nil {
+		r.rules.othersMultiplier *= *th.OthersMultiplier
 	}
 	r.sendTrackStart()
 }
@@ -333,7 +348,34 @@ func (r *Room) roundSpan() (first, n int) {
 			n++
 		}
 	}
+	// A pick that plays a whole theme adds its tracks only once made: count them ahead.
+	// shortcut: assumes the picks left take the themes with the most tracks left; exact when themes have the same size.
+	if round >= 0 && r.manifest().Rounds[round].PickScope == "theme" {
+		var left []int
+		for _, th := range r.pickableThemes() {
+			left = append(left, len(r.unplayed(th.ID)))
+		}
+		slices.Sort(left)
+		slices.Reverse(left)
+		for _, x := range r.playlist {
+			if x.round == round && x.track == nil && len(left) > 0 {
+				n += left[0] - 1
+				left = left[1:]
+			}
+		}
+	}
 	return first, n
+}
+
+// trackTheme is the first theme of the current track, or nil.
+func (r *Room) trackTheme() *pack.Theme {
+	m := r.manifest()
+	for i := range m.Themes {
+		if t := r.track(); len(t.Themes) > 0 && m.Themes[i].ID == t.Themes[0] {
+			return &m.Themes[i]
+		}
+	}
+	return nil
 }
 
 // trackPayload tells players what to guess, the host how to play the media, and control the answers too.
@@ -361,8 +403,12 @@ func (r *Room) trackPayload(role string) map[string]any {
 	}
 	if r.owner != nil {
 		public["owner"] = unitPayload(r.owner)
-		public["headStart"] = it.rules.headStart.Seconds()
+		public["headStart"] = r.rules.headStart.Seconds()
 		public["exclusive"] = it.rules.exclusive
+	}
+	// The theme is announced with what to find, before the media plays.
+	if th := r.trackTheme(); th != nil {
+		public["theme"] = th.Name
 	}
 	rate := t.PlaybackRate
 	if rate == 0 {

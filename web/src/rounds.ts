@@ -67,8 +67,8 @@ export function applyType(r: Data, t: RoundType) {
 const defaults: Data = {
   duration: 30,
   answer: { mode: 'buzz', via: 'oral', answerTime: 10, pauseOnBuzz: true, attempts: 1, wrongLockout: 0, rebound: 'others', fuzziness: 0.2, partial: 'each', incompletePenalty: 0 },
-  scoring: { type: 'speed', max: 100, min: 20, ranks: [100, 60, 30], wrongPenalty: 0, reboundBonus: 0 },
-  owner: { headStart: 0, exclusive: false, othersBonus: 0, othersMultiplier: 1, stolenPenalty: 0, stolenLosesPoints: false },
+  scoring: { type: 'speed', max: 100, min: 20, ranks: [100, 60, 30], wrongPenalty: 0, reboundBonus: 0, wagerMax: 0 },
+  owner: { headStart: 0, othersLast: 0, exclusive: false, othersBonus: 0, othersMultiplier: 1, stolenPenalty: 0, stolenLosesPoints: false },
   jokers: { double: 0 },
 }
 
@@ -126,14 +126,15 @@ export function describe(m: Data, r?: Data): string[] {
   if (s.type === 'speed') out.push(`Un élément trouvé (artiste, titre…) rapporte ${s.max} points tout de suite, puis de moins en moins jusqu'à ${s.min}.`)
   if (s.type === 'fixed') out.push(`Un élément trouvé (artiste, titre…) rapporte ${s.max} points.`)
   if (s.type === 'rank') out.push(`Les premiers à trouver marquent ${s.ranks.join(', ')} points.`)
-  if (s.type === 'wager') out.push(`Avant chaque extrait, chaque ${who} mise de ses points : gagnés si bonne réponse, perdus sinon.`)
+  if (s.type === 'wager') out.push(`Avant chaque extrait, chaque ${who} mise ${s.wagerMax > 0 ? `jusqu'à ${s.wagerMax} points` : 'de ses points'} : gagnés ou perdus une seule fois, sur sa première réponse.`)
   if (s.wrongPenalty > 0) out.push(`Une erreur coûte ${s.wrongPenalty} points.`)
   if (s.reboundBonus > 0) out.push(`+${s.reboundBonus} points pour qui trouve après l'erreur d'un autre.`)
   if (rules.jokers.double > 0) out.push(`Jokers « double » permis : ${rules.jokers.double} par ${who} et par partie.`)
   if (!r || r.selection === 'theme-pick') {
     if (o.exclusive) out.push('Seul qui a choisi le thème peut répondre.')
     else {
-      if (o.headStart > 0) out.push(`Qui a choisi le thème a ${o.headStart} s d'avance.`)
+      if (o.othersLast > 0) out.push(`Qui a choisi le thème joue seul jusqu'à son premier buzz. Sans buzz, tout le monde peut buzzer les ${o.othersLast} dernières secondes.`)
+      else if (o.headStart > 0) out.push(`Qui a choisi le thème a ${o.headStart} s d'avance.`)
       const gain = [o.othersMultiplier > 1 && `marque ×${o.othersMultiplier}`, o.othersBonus > 0 && `gagne ${o.othersBonus} points de plus`].filter(Boolean)
       const loss = [o.stolenPenalty > 0 && `${o.stolenPenalty} points`, o.stolenLosesPoints && "les points marqués par l'autre"].filter(Boolean)
       if (gain.length) out.push(`Un autre qui trouve sur ce thème ${gain.join(' et ')}.`)
