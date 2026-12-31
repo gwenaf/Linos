@@ -150,7 +150,7 @@ export function describe(m: Data, r?: Data): string[] {
 export function explain(d: Data): string[] {
   if (!d.round) return []
   const r = d.round
-  const { scoring: s, owner: o, jokers: j } = merge(merge(defaults, d.rules), r.rules)
+  const { answer: a, scoring: s, owner: o, jokers: j } = merge(merge(defaults, d.rules), r.rules)
   const who = d.teams ? 'équipe' : 'joueur'
   const out: string[] = []
   if (r.draw) out.push('Équipes le temps de cette manche : chacun garde ses points, plus les gains de son équipe.')
@@ -164,6 +164,7 @@ export function explain(d: Data): string[] {
       if (o.othersBonus > 0 || o.othersMultiplier > 1) out.push("Trouver sur le thème d'un autre rapporte plus.")
     }
   }
+  if (a.mode === 'buzz' && a.attempts > 1) out.push('Après une erreur, on peut rebuzzer.')
   if (s.type === 'speed') out.push(`${s.max} points par élément trouvé, moins si on tarde.`)
   if (s.type === 'fixed') out.push(`${s.max} points par élément trouvé.`)
   if (s.type === 'rank') out.push(`Les plus rapides marquent ${s.ranks.join(', ')} points.`)
