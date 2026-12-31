@@ -95,7 +95,7 @@ func New(room *game.Room, web fs.FS, opts Options) http.Handler {
 		data := tags.Cover(f)
 		// The type is read from the bytes, not trusted from the tag: only a real picture is served.
 		kind := http.DetectContentType(data)
-		if kind != "image/jpeg" && kind != "image/png" {
+		if kind != "image/jpeg" && kind != "image/png" && kind != "image/webp" {
 			http.NotFound(w, r)
 			return
 		}

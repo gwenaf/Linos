@@ -3486,7 +3486,7 @@ body[data-turn='wait'] {
   padding-inline: 1.25rem;
 }
 
-/* Launch cinematic: the strings are drawn on the canvas; the name rises at 5.1 s and the caption at 6.1 s,
+/* Launch cinematic: the strings are drawn on the canvas; the name rises at 5.1 s,
    on the clock of Cinematic in host.tsx. */
 .host.cinematic {
   position: relative;
@@ -3517,12 +3517,6 @@ body[data-turn='wait'] {
   animation:
     caption-in 0.3s 6.4s both,
     blink 1.1s 6.7s steps(2) infinite;
-}
-
-.cinematic .cap {
-  margin: 0;
-  color: var(--muted);
-  animation: caption-in 1.2s 6.1s ease-out both;
 }
 
 @keyframes name-in {

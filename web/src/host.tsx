@@ -300,9 +300,9 @@ export default function Host() {
 }
 
 // TvBar is the top bar of every TV screen: the name, what is going on, where we are.
-// Launch cinematic: the seven strings of Linos' lyre are drawn, a hand plays the opening of the Seikilos
-// song, the oldest Greek melody that survives whole, and the name rises on its last chord. Times are
-// seconds from the start; the name and caption follow the same clock in style.css (.cinematic).
+// Launch cinematic: the seven strings of Linos' lyre are drawn, a hand plucks them in silence to the
+// rhythm of the Seikilos song, the oldest Greek melody that survives whole, and the name rises on its
+// last chord. Times are seconds from the start; the name follows the same clock in style.css (.cinematic).
 const cinematic = signal(false)
 // The scale of the song, an octave down for a warmer string: e g a b c# d e'.
 const STRINGS = [164.81, 196, 220, 246.94, 277.18, 293.66, 329.63]
@@ -450,9 +450,6 @@ function TeamDraw({ d }: { d: Data }) {
 function Cinematic() {
   const canvas = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
-    const audio = new AudioContext()
-    for (const [s, at, strength] of PLUCKS) pluck(audio, s, strength, at)
-
     const c = canvas.current!
     const g = c.getContext('2d')!
     const started = performance.now()
@@ -510,14 +507,12 @@ function Cinematic() {
     return () => {
       cancelAnimationFrame(frame)
       removeEventListener('keydown', end)
-      audio.close()
     }
   }, [])
   return (
     <main class="host cinematic" onClick={() => (cinematic.value = false)}>
       <canvas ref={canvas} aria-hidden="true" />
       <h1 class="logo">Linos</h1>
-      <p class="cap">ΛΙΝΟΣ · maître d’Orphée</p>
     </main>
   )
 }
